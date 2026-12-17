@@ -76,7 +76,7 @@ export function buildFamilyGraph(data: FamilyGraphData) {
     const id = `${parentId}:${childId}`;
     if (parentPairs.has(id)) continue;
     parentPairs.add(id);
-    edges.push({ id: `parent:${id}`, source: parentId, target: childId, sourceHandle: "child", targetHandle: "parent", type: "smoothstep", label: relationType === "adoptive" ? "Adopción" : relationType === "other" ? "Otro vínculo" : undefined, style: { stroke: relationType === "adoptive" ? "#6b78a2" : relationType === "other" ? "#9a8450" : "#719977", strokeWidth: 2, strokeDasharray: relationType && relationType !== "biological" ? "5 4" : undefined }, zIndex: 1 });
+    edges.push({ id: `parent:${id}`, source: parentId, target: childId, sourceHandle: "child", targetHandle: "parent", type: "smoothstep", label: relationType === "adoptive" ? "Adopción" : relationType === "other" ? "Otro vínculo" : undefined, style: { stroke: relationType === "adoptive" ? "#6b78a2" : relationType === "other" ? "#9a8450" : "#719977", strokeWidth: 2, strokeDasharray: relationType === "adoptive" ? "5 4" : relationType === "other" ? "2 4" : undefined }, zIndex: 1 });
     const from = root(parentId);
     const to = root(childId);
     if (from !== to) groupEdges.add(`${from}:${to}`);
@@ -86,7 +86,7 @@ export function buildFamilyGraph(data: FamilyGraphData) {
     const [left, right] = members.indexOf(personAId) < members.indexOf(personBId)
       ? [personAId, personBId] : [personBId, personAId];
     const hops = members.indexOf(right) - members.indexOf(left);
-    edges.push({ id: `partner:${id}`, source: left, target: right, sourceHandle: "partner-right", targetHandle: "partner-left", type: hops > 1 ? "partnerArc" : "straight", data: { hops }, style: { stroke: "#ad7b77", strokeWidth: 2, strokeDasharray: "5 4" }, zIndex: 2 });
+    edges.push({ id: `partner:${id}`, source: left, target: right, sourceHandle: "partner-right", targetHandle: "partner-left", type: hops > 1 ? "partnerArc" : "straight", data: { hops }, style: { stroke: "#ad7b77", strokeWidth: 2, strokeDasharray: "10 3 2 3" }, zIndex: 2 });
   }
   return { nodes, edges, groups, groupEdges };
 }

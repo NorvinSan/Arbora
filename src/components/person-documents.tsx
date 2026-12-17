@@ -13,8 +13,8 @@ const labels: Record<(typeof documentTypes)[number], string> = {
   letter: "Carta", record: "Registro histórico", other: "Otro documento",
 };
 
-export function PersonDocuments({ treeId, personId, documents, people, canEdit }: {
-  treeId: string; personId: string; documents: Document[];
+export function PersonDocuments({ treeId, personId, documents, people, canEdit, profileContext }: {
+  treeId: string; personId: string; profileContext: string; documents: Document[];
   people: { id: string; displayName: string }[]; canEdit: boolean;
 }) {
   const router = useRouter();
@@ -22,6 +22,7 @@ export function PersonDocuments({ treeId, personId, documents, people, canEdit }
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [editMetadata, setEditMetadata] = useState(false);
   const [opened, setOpened] = useState<Document | null>(null);
   const url = (id: string) => `/api/trees/${treeId}/media/${id}`;
 
@@ -75,23 +76,22 @@ export function PersonDocuments({ treeId, personId, documents, people, canEdit }
         {document.historicalDate && <p>Fecha histórica: {document.historicalDate}</p>}
         {document.description && <p className="whitespace-pre-wrap">{document.description}</p>}
         <p>Familiares: {document.people.map((p) => p.displayName).join(", ")}</p>
-        <div className="flex flex-wrap gap-4"><button type="button" className="text-link" onClick={() => setOpened(document)}>Ver detalles y PDF</button>
+        <div className="flex flex-wrap gap-4"><button type="button" className="text-link" onClick={() => { setEditMetadata(false); setOpened(document); }}>Ver detalles y PDF</button>
           <a className="text-link" href={`${url(document.id)}?download=1`}>Descargar</a></div>
-        {canEdit && <div className="flex flex-wrap gap-4 border-t border-[#e8eee5] pt-3">
-          <button disabled={busy} type="button" className="text-link" onClick={() => setOpened(document)}>Editar metadatos</button>
+        {canEdit && <details><summary className="atlas-edit">Gestionar documento</summary><div className="flex flex-wrap gap-4 border-t border-[#e8eee5] pt-3">
+          <button disabled={busy} type="button" className="text-link" onClick={() => { setEditMetadata(true); setOpened(document); }}>Editar metadatos</button>
           <button disabled={busy} type="button" className="text-link" onClick={() => void change(() => removeDocumentAssociationAction({ treeId, personId, mediaId: document.id }), "¿Desvincular de esta persona? Las demás asociaciones se conservan.")}>Desvincular</button>
           <button disabled={busy} type="button" className="text-red-700 underline" onClick={() => void change(() => deleteDocumentAction({ treeId, mediaId: document.id }), "¿Eliminar el documento de todo el árbol?")}>Eliminar archivo</button>
-        </div>}
+        </div></details>}
       </li>)}</ul>}
-    {canEdit && <form onSubmit={(event) => void upload(event)} className="soft-panel space-y-4 p-5 sm:p-6">
-      <h3 className="font-heading text-xl font-semibold text-[#193d2b]">Agregar documento</h3>
+    {canEdit && <details><summary className="atlas-chip">Agregar documento</summary><form onSubmit={(event) => void upload(event)} className="soft-panel space-y-4 p-5 sm:p-6">
       <label className="block text-sm font-medium" htmlFor="document-file">Documento PDF (máximo 20 MB)</label>
       <input id="document-file" name="file" type="file" accept="application/pdf" required onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
       <MetadataFields />
       {peoplePicker(selected, setSelected)}
       <button disabled={busy} type="submit" className="rounded-lg bg-[#356747] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? "Subiendo…" : "Subir documento"}</button>
-    </form>}
-    {opened && <DocumentDialog key={opened.id} document={opened} treeId={treeId} canEdit={canEdit} busy={busy} people={people}
+    </form></details>}
+    {opened && <DocumentDialog profileContext={profileContext} key={opened.id} document={opened} treeId={treeId} canEdit={canEdit && editMetadata} busy={busy} people={people}
       onClose={() => setOpened(null)} onSave={(input) => change(() => updateDocumentAction(input))} url={url(opened.id)} />}
   </section>;
 }
@@ -106,8 +106,8 @@ function MetadataFields({ document }: { document?: Document }) {
   </div>;
 }
 
-function DocumentDialog({ document, treeId, url, people, canEdit, busy, onClose, onSave }: {
-  document: Document; treeId: string; url: string; people: { id: string; displayName: string }[];
+function DocumentDialog({ document, treeId, profileContext, url, people, canEdit, busy, onClose, onSave }: {
+  document: Document; treeId: string; profileContext: string; url: string; people: { id: string; displayName: string }[];
   canEdit: boolean; busy: boolean; onClose: () => void;
   onSave: (input: { treeId: string; mediaId: string; title: string; description: string; documentType: string; historicalDate: string; personIds: string[] }) => Promise<void>;
 }) {
@@ -118,7 +118,7 @@ function DocumentDialog({ document, treeId, url, people, canEdit, busy, onClose,
       <h3 className="font-heading text-xl">{document.title}</h3>
       <p className="text-sm">{labels[document.documentType as keyof typeof labels]} · {document.historicalDate || "Sin fecha histórica"} · {document.fileName}</p>
       {document.description && <p className="whitespace-pre-wrap text-sm">{document.description}</p>}
-      <p className="text-sm">Familiares: {document.people.map((person, index) => <span key={person.id}>{index > 0 && ", "}<Link className="text-link" href={`/dashboard/trees/${treeId}/people/${person.id}`}>{person.displayName}</Link></span>)}</p>
+      <p className="text-sm">Familiares: {document.people.map((person, index) => <span key={person.id}>{index > 0 && ", "}<Link className="text-link" href={`/dashboard/trees/${treeId}/people/${person.id}${profileContext}`}>{person.displayName}</Link></span>)}</p>
       <iframe title={`Documento: ${document.title}`} src={url} className="h-[65vh] w-full border" />
       <a className="text-link" href={`${url}?download=1`}>Descargar PDF</a>
       {canEdit && <form className="space-y-4 border-t pt-4" onSubmit={(event) => {

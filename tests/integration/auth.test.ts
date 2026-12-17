@@ -48,6 +48,12 @@ test("cuentas, sesiones y aislamiento de árboles con PostgreSQL real", { timeou
     const secondSignUp = await post("sign-up/email", { name: "Otra persona", email: secondEmail, password: originalPassword });
     assert.equal(secondSignUp.status, 200, await secondSignUp.text());
     const secondCookie = sessionCookie(secondSignUp);
+    const welcome = await fetch(new URL("/dashboard", baseURL), { headers: { Cookie: firstCookie } });
+    assert.equal(welcome.status, 200);
+    const welcomeBody = await welcome.text();
+    assert.match(welcomeBody, /Crear mi primer árbol/);
+    assert.match(welcomeBody, /Importar GEDCOM/);
+    assert.doesNotMatch(welcomeBody, /id="(?:tree-name|gedcom-file)"/, "El estado vacío no carga formularios hasta elegir una opción.");
 
     const duplicate = await post("sign-up/email", { name: "Duplicado", email: firstEmail, password: originalPassword });
     assert.equal(duplicate.status, 422, "No se deben registrar dos usuarios con el mismo correo.");
@@ -64,6 +70,13 @@ test("cuentas, sesiones y aislamiento de árboles con PostgreSQL real", { timeou
     const firstDashboard = await fetch(new URL("/dashboard", baseURL), { headers: { Cookie: firstCookie } });
     assert.equal(firstDashboard.status, 200);
     assert.match(await firstDashboard.text(), new RegExp(treeName));
+    const existingDashboard = await fetch(new URL("/dashboard", baseURL), { headers: { Cookie: firstCookie } });
+    const existingDashboardBody = await existingDashboard.text();
+    assert.doesNotMatch(existingDashboardBody, /Crear mi primer árbol/, "La bienvenida solo corresponde a usuarios sin árboles.");
+    assert.match(existingDashboardBody, /Nuevo árbol/);
+    assert.match(existingDashboardBody, /Abrir árbol/);
+    assert.match(existingDashboardBody, /Propietario/);
+    assert.doesNotMatch(existingDashboardBody, /id="(?:tree-name|gedcom-file)"/, "La lista no carga formularios de crear o importar de entrada.");
 
     const secondDashboard = await fetch(new URL("/dashboard", baseURL), { headers: { Cookie: secondCookie } });
     assert.equal(secondDashboard.status, 200);
@@ -71,7 +84,12 @@ test("cuentas, sesiones y aislamiento de árboles con PostgreSQL real", { timeou
 
     const ownerTree = await fetch(new URL(`/dashboard/trees/${treeId}`, baseURL), { headers: { Cookie: firstCookie } });
     assert.equal(ownerTree.status, 200);
-    assert.match(await ownerTree.text(), new RegExp(treeName));
+    const emptyOwnerBody = await ownerTree.text();
+    assert.match(emptyOwnerBody, new RegExp(treeName));
+    assert.match(emptyOwnerBody, /Agregar primera persona/);
+    assert.match(emptyOwnerBody, /Retomar guía/);
+    const guidedTree = await fetch(new URL(`/dashboard/trees/${treeId}?guide=1`, baseURL), { headers: { Cookie: firstCookie } });
+    assert.match(await guidedTree.text(), /Paso 2 · Empieza por una persona/);
 
     const unauthorizedTree = await fetch(new URL(`/dashboard/trees/${treeId}`, baseURL), { headers: { Cookie: secondCookie } });
     const unauthorizedBody = await unauthorizedTree.text();
@@ -81,6 +99,10 @@ test("cuentas, sesiones y aislamiento de árboles con PostgreSQL real", { timeou
     const secondSession = await fetch(new URL("/api/auth/get-session", baseURL), { headers: { Cookie: secondCookie } });
     const secondUser = (await secondSession.json()).user;
     await pool.query("INSERT INTO tree_collaborator (tree_id, user_id, role) VALUES ($1, $2, 'viewer')", [treeId, secondUser.id]);
+    const emptyViewer = await fetch(new URL(`/dashboard/trees/${treeId}?guide=1`, baseURL), { headers: { Cookie: secondCookie } });
+    const emptyViewerBody = await emptyViewer.text();
+    assert.match(emptyViewerBody, /Tienes acceso de lectura/);
+    assert.doesNotMatch(emptyViewerBody, /Agregar primera persona/);
     const member = await pool.query("INSERT INTO person (tree_id, display_name) VALUES ($1, 'Persona de prueba') RETURNING id", [treeId]);
     const personId = member.rows[0].id as string;
     await pool.query("INSERT INTO person_event (tree_id, person_id, type, title, year, qualifier, place, description) VALUES ($1, $2, 'education', 'Graduación de prueba', 2001, 'exact', 'Sevilla', 'Terminó sus estudios')", [treeId, personId]);
@@ -91,6 +113,11 @@ test("cuentas, sesiones y aislamiento de árboles con PostgreSQL real", { timeou
     assert.match(viewerBody, /Buscar familiares en este árbol/);
     assert.match(viewerBody, /Tienes acceso de lectura a este árbol/);
     assert.doesNotMatch(viewerBody, /Registrar pareja/, "Un lector no debe ver formularios de edición.");
+    assert.doesNotMatch(viewerBody, /Agregar primera persona/);
+    const guidedExistingTree = await fetch(new URL(`/dashboard/trees/${treeId}?person=${personId}&guide=1`, baseURL), { headers: { Cookie: firstCookie } });
+    const guidedExistingBody = await guidedExistingTree.text();
+    assert.match(guidedExistingBody, /Paso 3 · Construye las primeras generaciones/);
+    assert.doesNotMatch(guidedExistingBody, /Agregar primera persona/);
 
     const profilePath = `/dashboard/trees/${treeId}/people/${personId}`;
     const viewerProfile = await fetch(new URL(profilePath, baseURL), { headers: { Cookie: secondCookie } });

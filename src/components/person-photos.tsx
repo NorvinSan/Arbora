@@ -10,8 +10,8 @@ import type { getPersonPhotos } from "@/lib/person-media";
 
 type Photo = Awaited<ReturnType<typeof getPersonPhotos>>[number];
 
-export function PersonPhotos({ treeId, personId, photos, people, canEdit }: {
-  treeId: string; personId: string; photos: Photo[];
+export function PersonPhotos({ treeId, personId, photos, people, canEdit, profileContext }: {
+  treeId: string; personId: string; profileContext: string; photos: Photo[];
   people: { id: string; displayName: string }[]; canEdit: boolean;
 }) {
   const router = useRouter();
@@ -67,15 +67,14 @@ export function PersonPhotos({ treeId, personId, photos, people, canEdit }: {
           {photo.isProfile && <span className="text-xs font-semibold text-[#356747]">Foto de perfil</span>}
           <p className="break-words text-[#284c34]">{photo.description || photo.fileName}</p>
           <p className="text-xs text-[#607266]">Con: {photo.people.map((person) => person.displayName).join(", ") || "Sin asociaciones"}</p>
-          {canEdit && <div className="flex flex-wrap gap-3 border-t border-[#e8eee5] pt-2">
+          {canEdit && <details><summary className="atlas-edit">Gestionar fotografía</summary><div className="flex flex-wrap gap-3 border-t border-[#e8eee5] pt-2">
             {!photo.isProfile && <button disabled={busy} type="button" className="text-link text-xs" onClick={() => void change(() => setProfilePhotoAction({ treeId, personId, mediaId: photo.id }))}>Usar como perfil</button>}
             <button disabled={busy} type="button" className="text-link text-xs" onClick={() => void change(() => removePhotoAssociationAction({ treeId, personId, mediaId: photo.id }), "¿Quitar la asociación con esta persona? La fotografía seguirá vinculada a los demás familiares.")}>Desvincular</button>
             <button disabled={busy} type="button" className="text-xs text-red-700 underline" onClick={() => void change(() => deletePhotoAction({ treeId, mediaId: photo.id }), "¿Eliminar esta fotografía de todo el árbol? Se quitará de todas las personas.")}>Eliminar archivo</button>
-          </div>}
+          </div></details>}
         </div>
       </li>)}</ul>}
-    {canEdit && <form onSubmit={(event) => void upload(event)} className="soft-panel space-y-4 p-5 sm:p-6">
-      <h3 className="font-heading text-xl font-semibold text-[#193d2b]">Agregar fotografía</h3>
+    {canEdit && <details><summary className="atlas-chip">Agregar fotografía</summary><form onSubmit={(event) => void upload(event)} className="soft-panel space-y-4 p-5 sm:p-6">
       <label className="block text-sm font-medium" htmlFor="photo-file">Fotografía (JPEG, PNG o WebP; máximo 10 MB)</label>
       <input id="photo-file" name="file" type="file" accept="image/jpeg,image/png,image/webp" required onChange={(event) => setFile(event.target.files?.[0] ?? null)} className="block w-full text-sm" />
       <label className="block text-sm font-medium" htmlFor="photo-description">Descripción (opcional)</label>
@@ -86,13 +85,13 @@ export function PersonPhotos({ treeId, personId, photos, people, canEdit }: {
         </div>
       </fieldset>
       <button disabled={busy} type="submit" className="rounded-lg bg-[#356747] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? "Guardando…" : "Subir fotografía"}</button>
-    </form>}
+    </form></details>}
     {opened && <div role="dialog" aria-modal="true" aria-label={opened.fileName} className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4" onClick={() => setOpened(null)}>
       <div className="max-h-full w-full max-w-5xl overflow-y-auto rounded-xl bg-white p-4" onClick={(event) => event.stopPropagation()}>
         <button type="button" onClick={() => setOpened(null)} className="text-link mb-3 block text-sm">Cerrar fotografía ×</button>
         <Image src={src(opened.id)} alt={opened.description || opened.fileName} width={1600} height={1200} unoptimized className="mx-auto max-h-[70vh] w-auto max-w-full object-contain" />
         <p className="mt-3 break-words text-sm">{opened.description || opened.fileName}</p>
-        <p className="mt-2 text-sm">Familiares relacionados: {opened.people.map((person, index) => <span key={person.id}>{index > 0 && ", "}<Link className="text-link" href={`/dashboard/trees/${treeId}/people/${person.id}`}>{person.displayName}</Link></span>)}</p>
+        <p className="mt-2 text-sm">Familiares relacionados: {opened.people.map((person, index) => <span key={person.id}>{index > 0 && ", "}<Link className="text-link" href={`/dashboard/trees/${treeId}/people/${person.id}${profileContext}`}>{person.displayName}</Link></span>)}</p>
       </div>
     </div>}
   </section>;

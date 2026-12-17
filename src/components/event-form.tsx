@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import type { z } from "zod";
@@ -16,12 +16,42 @@ type Event = {
   qualifier: "exact" | "approximate" | "before" | "after" | null;
 };
 
-export function EventForm({ treeId, personId, event }: { treeId: string; personId: string; event?: Event }) {
-  const [message, setMessage] = useState("");
+type Props = { treeId: string; personId: string; event?: Event };
+
+export function EventForm(props: Props) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [editing, setEditing] = useState(false);
   const [success, setSuccess] = useState("");
+  const { event } = props;
+  const id = `editor-${event?.id ?? "new"}`;
+  function close(message = "") {
+    setEditing(false);
+    setSuccess(message);
+    trigger.current?.focus();
+  }
+
+  return <>
+    <button type="button" ref={trigger} aria-expanded={editing} aria-controls={id}
+      aria-label={event ? `Editar acontecimiento: ${event.title}` : "Agregar acontecimiento"}
+      className={event ? "atlas-edit" : "atlas-action"}
+      onClick={() => {
+        if (editing) { document.getElementById(id)?.focus(); return; }
+        setSuccess(""); setEditing(true);
+      }}>
+      {event ? "Editar" : "+ Agregar acontecimiento"}
+    </button>
+    {success && <p className="mt-2 text-sm text-emerald-800" role="status">{success}</p>}
+    <div id={id} hidden={!editing} tabIndex={-1} className="mt-3 rounded-2xl border bg-white p-4 sm:p-6">
+      {editing && <Editor {...props} close={close} />}
+    </div>
+  </>;
+}
+
+function Editor({ treeId, personId, event, close }: Props & { close: (message?: string) => void }) {
+  const [message, setMessage] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm<z.input<typeof eventSchema>, unknown, z.output<typeof eventSchema>>({
+  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<z.input<typeof eventSchema>, unknown, z.output<typeof eventSchema>>({
     resolver: zodResolver(eventSchema),
     defaultValues: {
       treeId, personId, type: event?.type ?? "other", title: event?.title ?? "",
@@ -31,12 +61,11 @@ export function EventForm({ treeId, personId, event }: { treeId: string; personI
     },
   });
   const submit = handleSubmit(async (values) => {
-    setMessage(""); setSuccess("");
+    setMessage("");
     try {
       const result = event ? await updateEventAction({ ...values, eventId: event.id }) : await createEventAction(values);
       if (!result.ok) return setMessage(result.message);
-      if (!event) reset();
-      setSuccess(event ? "Acontecimiento actualizado." : "Acontecimiento registrado.");
+      close(event ? "Acontecimiento actualizado." : "Acontecimiento registrado.");
     } catch { setMessage("No se pudo conectar con el servidor. Inténtalo de nuevo."); }
   });
   const remove = async () => {
@@ -57,7 +86,7 @@ export function EventForm({ treeId, personId, event }: { treeId: string; personI
       </select>{errors.type && <p role="alert" className="text-sm text-red-700">{errors.type.message}</p>}
     </div>
     <div className="space-y-2"><Label htmlFor={`event-title-${event?.id ?? "new"}`}>Título</Label>
-      <Input id={`event-title-${event?.id ?? "new"}`} disabled={isSubmitting} aria-invalid={!!errors.title} {...register("title")} />
+      <Input autoFocus id={`event-title-${event?.id ?? "new"}`} disabled={isSubmitting} aria-invalid={!!errors.title} {...register("title")} />
       {errors.title && <p role="alert" className="text-sm text-red-700">{errors.title.message}</p>}
     </div>
     <div className="space-y-2"><Label htmlFor={`event-date-${event?.id ?? "new"}`}>Fecha (opcional)</Label>
@@ -80,12 +109,13 @@ export function EventForm({ treeId, personId, event }: { treeId: string; personI
     </div>
     <div className="space-y-3 sm:col-span-2">
       {message && <p role="alert" className="form-error">{message}</p>}
-      {success && <p role="status" className="form-success">{success}</p>}
-      <div className="flex flex-wrap gap-3"><Button disabled={isSubmitting} type="submit">{isSubmitting ? "Guardando…" : event ? "Guardar cambios" : "Agregar acontecimiento"}</Button>
-        {event && !confirmDelete && <Button type="button" variant="outline" onClick={() => setConfirmDelete(true)}>Eliminar</Button>}
+
+      <div className="flex flex-wrap gap-3"><Button disabled={isSubmitting || isDeleting} type="submit">{isSubmitting ? "Guardando…" : event ? "Guardar cambios" : "Agregar acontecimiento"}</Button>
+        <Button type="button" variant="outline" disabled={isSubmitting || isDeleting} onClick={() => close()}>Cancelar edición</Button>
+        {event && !confirmDelete && <Button disabled={isSubmitting} type="button" variant="outline" onClick={() => setConfirmDelete(true)}>Eliminar</Button>}
       </div>
       {confirmDelete && <div className="rounded-xl border border-red-200 p-4 text-sm"><p className="mb-3">¿Eliminar este acontecimiento? Esta acción no se puede deshacer.</p>
-        <div className="flex gap-3"><Button type="button" variant="destructive" disabled={isDeleting} onClick={() => void remove()}>{isDeleting ? "Eliminando…" : "Confirmar eliminación"}</Button><Button type="button" variant="outline" disabled={isDeleting} onClick={() => setConfirmDelete(false)}>Cancelar</Button></div>
+        <div className="flex flex-wrap gap-3"><Button type="button" variant="destructive" disabled={isSubmitting || isDeleting} onClick={() => void remove()}>{isDeleting ? "Eliminando…" : "Confirmar eliminación"}</Button><Button type="button" variant="outline" disabled={isSubmitting || isDeleting} onClick={() => setConfirmDelete(false)}>Cancelar</Button></div>
       </div>}
     </div>
   </form>;
