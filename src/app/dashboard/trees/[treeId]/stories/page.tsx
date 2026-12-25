@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowRight, BookOpenText, PenLine } from "lucide-react";
 import { EmptyState, PageHeader } from "@/components/page-parts";
+import { PageTransition } from "@/components/page-transition";
 import { StoryDraftNotice } from "@/components/story-draft-notice";
 import { storyIdeas } from "@/components/story-ideas";
 import { StoryFaces } from "@/components/story-people";
@@ -37,7 +38,7 @@ export default async function StoriesPage({ params }: { params: Promise<{ treeId
     </> : <><PageHeader title="Historias" /><EmptyState icon={<BookOpenText />} title="Aún no hay historias">Cuando alguien de la familia escriba una, podrás leerla aquí.</EmptyState></>}
   </div>;
 
-  return <div className="page-shell py-8 sm:py-12">
+  return <PageTransition><div className="page-shell py-8 sm:py-12">
     <PageHeader title="Historias" description="Lo que la familia recuerda y cuenta." action={write} />
     {canEdit && <StoryDraftNotice userId={user.id} treeId={tree.id} />}
     <ul className="mt-8 divide-y border-t sm:mt-10">
@@ -52,5 +53,5 @@ export default async function StoriesPage({ params }: { params: Promise<{ treeId
         </div>
       </li>)}
     </ul>
-  </div>;
+  </div></PageTransition>;
 }

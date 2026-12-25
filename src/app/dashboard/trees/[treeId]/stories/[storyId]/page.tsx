@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight, Pencil } from "lucide-react";
 import { BackLink } from "@/components/page-parts";
+import { PageTransition } from "@/components/page-transition";
 import { StoryDelete } from "@/components/story-delete";
 import { StoryPeople } from "@/components/story-people";
 import { Button } from "@/components/ui/button";
@@ -33,7 +34,7 @@ export default async function StoryPage(props: Props) {
   const written = longDate(story.createdAt), edited = longDate(story.updatedAt);
   const crowd = story.participants.length > 6; // A whole wedding goes after the text, not in its way.
 
-  return <div className="page-shell py-4 sm:py-8">
+  return <PageTransition><div className="page-shell py-4 sm:py-8">
     <div className="flex items-center justify-between gap-4">
       <BackLink href={base}>Historias</BackLink>
       {canEdit && <div className="flex items-center gap-1">
@@ -62,5 +63,5 @@ export default async function StoryPage(props: Props) {
         <span className="mt-1 line-clamp-2 font-heading text-xl leading-snug font-medium [overflow-wrap:anywhere] transition-colors group-hover:text-primary">{next.title}</span>
       </Link>}
     </nav>}
-  </div>;
+  </div></PageTransition>;
 }

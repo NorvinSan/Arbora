@@ -15,6 +15,7 @@ import { cardCentre, freeArea, isInside, MAX_ZOOM, MIN_ZOOM, openingViewport, vi
 import { dismissToast, toast } from "@/components/ui/toast";
 import { offline, type ActionResult } from "@/lib/action-result";
 import { layoutFamilyGraph, viewportKeepingNode, type FamilyEdge, type FamilyGraph, type FamilyGraphData, type FamilyNode } from "@/lib/family-graph";
+import { prefersStillness } from "@/lib/motion";
 import { plural } from "@/lib/plural";
 import { deleteParentChildAction, deletePartnershipAction } from "@/lib/relation-actions";
 import { deletePersonAction } from "@/lib/tree-actions";
@@ -33,7 +34,9 @@ const ariaLabels: Partial<AriaLabelConfig> = {
 };
 
 const branchNames: Record<BranchMode, string> = { ancestors: "ascendientes", descendants: "descendientes" };
-const travel = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 400;
+const travel = () => prefersStillness() ? 0 : 400;
+const GROWTH = 1100; // Longer than the last card takes to arrive.
+const GROWTH_LIMIT = 300; // Beyond this many people, opening quickly matters more.
 
 function readSelection(params: Pick<URLSearchParams, "get">, people: { has: (id: string) => boolean }): Selection {
   const id = params.get("person"), mode = params.get("mode"), count = Number(params.get("generations"));
@@ -92,10 +95,15 @@ function Workspace({ treeId, data, canEdit, reload, firstPerson }: Props & { rel
   const measured = opening !== null, storageKey = `arbora:tree-viewport:${treeId}`;
   const graph = useMemo(() => measured ? layoutFamilyGraph(data) : null, [data, measured]);
   const [firstViewport, setFirstViewport] = useState<Viewport | null>(null);
+  const [growing, setGrowing] = useState<{ y: number; zoom: number; height: number } | null>(null);
+  const [arrived, setArrived] = useState<string | null>(null);
   if (graph?.nodes.length && opening && !firstViewport) {
     const { saved, stage } = opening;
     const valid = saved && saved.personId === selectedId && saved.topologyKey === graph.topologyKey && [saved.x, saved.y].every(Number.isFinite) && saved.zoom >= MIN_ZOOM && saved.zoom <= MAX_ZOOM;
-    setFirstViewport(valid ? { x: saved.x, y: saved.y, zoom: saved.zoom } : openingViewport(graph, families, stage, selectedId));
+    const first = valid ? { x: saved.x, y: saved.y, zoom: saved.zoom } : openingViewport(graph, families, stage, selectedId);
+    setFirstViewport(first);
+    // Somebody coming back to where they were finds it as they left it.
+    if (!valid && data.people.length <= GROWTH_LIMIT) setGrowing({ y: first.y, zoom: first.zoom, height: stage.height });
   }
 
   const [editing, setEditing] = useState<RelativeKind | null>(null);
@@ -223,13 +231,32 @@ function Workspace({ treeId, data, canEdit, reload, firstPerson }: Props & { rel
 
   useEffect(() => { if (firstPerson) heading.current?.focus({ preventScroll: true }); }, [firstPerson]);
 
+  useEffect(() => {
+    if (!growing && !arrived) return;
+    // Cards leave the page when they are off screen: without this they would grow again on the way back.
+    const timer = setTimeout(() => { setGrowing(null); setArrived(null); }, GROWTH);
+    return () => clearTimeout(timer);
+  }, [growing, arrived]);
+
   // When links change the tree is rearranged around the selected card, which stays where it was.
   const drawn = useRef<FamilyGraph | null>(null);
   useEffect(() => {
-    const before = drawn.current?.nodes.find((node) => node.id === live.current.selectedId)?.position;
+    const old = drawn.current;
+    const before = old?.nodes.find((node) => node.id === live.current.selectedId)?.position;
     drawn.current = graph;
     const after = before && positionOf(live.current.selectedId!);
     if (before && after && (before.x !== after.x || before.y !== after.y)) void setViewport(viewportKeepingNode(getViewport(), before, after));
+    if (!old || !graph || old.topologyKey === graph.topologyKey || prefersStillness()) return;
+    // Everybody else walks from their old place to the new one, and the lines come back once they arrive.
+    const shift = before && after ? { x: after.x - before.x, y: after.y - before.y } : { x: 0, y: 0 };
+    const places = new Map(old.nodes.map((node) => [node.id, node.position]));
+    for (const card of root.current?.querySelectorAll<HTMLElement>(".react-flow__node[data-id] [data-card]") ?? []) {
+      const id = card.closest<HTMLElement>("[data-id]")!.dataset.id!, from = places.get(id), to = positionOf(id);
+      if (!from || !to) continue;
+      const x = from.x - to.x + shift.x, y = from.y - to.y + shift.y;
+      if (x || y) card.animate([{ translate: `${x}px ${y}px` }, { translate: "0 0" }], { duration: 500, easing: "cubic-bezier(0.3, 0, 0.1, 1)" });
+    }
+    root.current?.querySelector(".react-flow__edges")?.animate([{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], { duration: 700 });
   }, [graph, getViewport, setViewport]);
 
   useEffect(() => {
@@ -252,8 +279,9 @@ function Workspace({ treeId, data, canEdit, reload, firstPerson }: Props & { rel
     return {
       treeId, selectedId, connected: new Set(family ? [...family.parents, ...family.partners, ...family.children].map(({ person }) => person.id) : []),
       branch: result && result.personIds.length > 1 ? { people: new Set(result.personIds), links: new Set(result.edges.map((edge) => `parent:${edge.parentId}:${edge.childId}`)) } : null,
+      growing, arrived,
     };
-  }, [treeId, selectedId, families, currentBranch]);
+  }, [treeId, selectedId, families, currentBranch, growing, arrived]);
   // Only the selected node changes identity, so React Flow skips the rest.
   const nodes = useMemo(() => graph?.nodes.map((node) => node.id === selectedId ? { ...node, selected: true, domAttributes: { ...node.domAttributes, "aria-pressed": true } } : node) ?? [], [graph, selectedId]);
 
@@ -261,6 +289,7 @@ function Workspace({ treeId, data, canEdit, reload, firstPerson }: Props & { rel
     // The write is already committed: whatever happens from here on is never shown as a failed save.
     setEditing(null);
     const known = new Set(data.partners.map((pair) => pair.id));
+    if (values.personMode === "new") setArrived(id);
     const updated = await reload();
     if (!updated || !root.current) return;
     select({ personId: id, mode: null, generations }, { focus: true });

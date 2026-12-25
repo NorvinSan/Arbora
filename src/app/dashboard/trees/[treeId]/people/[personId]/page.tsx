@@ -6,6 +6,7 @@ import { ArrowLeft, Network, PenLine } from "lucide-react";
 import { cn } from "cn";
 import { EventForm } from "@/components/event-form";
 import { EmptyState, SectionHeader } from "@/components/page-parts";
+import { PageTransition } from "@/components/page-transition";
 import { PersonDocuments } from "@/components/person-documents";
 import { PersonEdit } from "@/components/person-edit";
 import { dateInProse, PersonFacts } from "@/components/person-facts";
@@ -85,14 +86,14 @@ export default async function PersonPage({ params, searchParams }: Props) {
   ].filter(({ show }) => show);
   const shows = (id: string) => sections.some((section) => section.id === id);
 
-  return <article className="pb-16 sm:pb-24">
+  return <PageTransition><article className="pb-16 sm:pb-24">
     <header className="relative">
       {/* On desktop the portrait hangs over the edge of the canopy, above the family rail. */}
       <div aria-hidden="true" className="canopy absolute inset-x-0 top-0 bottom-0 lg:bottom-20" />
       <div className="page-shell relative grid text-on-ink lg:grid-cols-[minmax(0,1fr)_19rem] lg:gap-x-16">
         <div className="flex min-w-0 flex-col items-start pt-3 pb-8 sm:pt-5 lg:pb-32">
           <Link href={`${treePath}?person=${focus}${treeQuery}${mode}`} className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-lg text-sm font-medium text-on-ink-muted outline-on-ink transition-colors hover:text-on-ink"><ArrowLeft aria-hidden="true" className="size-4 shrink-0" />Volver al árbol</Link>
-          <PersonPortrait treeId={treeId} mediaId={person.profileMediaId} name={person.displayName} sizes="128px" className="mt-4 size-32 rounded-2xl bg-ink-raised text-on-ink-muted lg:hidden" />
+          <PersonPortrait treeId={treeId} mediaId={person.profileMediaId} name={person.displayName} sizes="128px" className="travelling-portrait mt-4 size-32 rounded-2xl bg-ink-raised text-on-ink-muted lg:hidden" />
           <h1 className={cn("mt-6 font-heading font-medium tracking-[-0.025em] [overflow-wrap:anywhere] lg:mt-auto lg:pt-12", person.displayName.length > 48 ? "text-3xl sm:text-4xl lg:text-5xl" : "text-[2.75rem] sm:text-6xl lg:text-7xl", "leading-[1.04] sm:leading-[1.02]")}>{person.displayName}</h1>
           {(life.length > 0 || person.whereaboutsStatus === "missing") && <p className="mt-4 font-heading text-lg text-on-ink-muted sm:text-xl">
             {life.join(". ")}{person.whereaboutsStatus === "missing" && <span className="text-on-ink">{life.length > 0 && ". "}Su paradero se desconoce</span>}.</p>}
@@ -101,7 +102,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
             {canEdit && <PersonEdit key={personId} {...edit} />}
           </div>
         </div>
-        <PersonPortrait treeId={treeId} mediaId={person.profileMediaId} name={person.displayName} sizes="304px" className="mt-14 h-auto min-h-80 w-full self-stretch rounded-3xl bg-ink-raised text-on-ink-muted max-lg:hidden" />
+        <PersonPortrait treeId={treeId} mediaId={person.profileMediaId} name={person.displayName} sizes="304px" className="travelling-portrait mt-14 h-auto min-h-80 w-full self-stretch rounded-3xl bg-ink-raised text-on-ink-muted max-lg:hidden" />
       </div>
     </header>
 
@@ -148,5 +149,5 @@ export default async function PersonPage({ params, searchParams }: Props) {
         </div>
       </div>
     </div>
-  </article>;
+  </article></PageTransition>;
 }

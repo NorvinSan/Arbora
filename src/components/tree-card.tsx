@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, memo, useContext } from "react";
+import { createContext, memo, useContext, type CSSProperties } from "react";
 import { BaseEdge, Handle, Position, useStore, type EdgeProps, type NodeProps } from "@xyflow/react";
 import { cn } from "cn";
 import { PersonPortrait } from "@/components/person-portrait";
@@ -8,27 +8,32 @@ import type { FamilyEdge, FamilyNode } from "@/lib/family-graph";
 import { lifeYears, personSummary } from "@/lib/labels";
 
 /** What is selected or explored. A context, so choosing somebody does not rebuild thousands of nodes. */
-export const TreeView = createContext<{ treeId: string; selectedId: string | null; connected: Set<string>; branch: { people: Set<string>; links: Set<string> } | null }>({
-  treeId: "", selectedId: null, connected: new Set(), branch: null,
+export const TreeView = createContext<{ treeId: string; selectedId: string | null; connected: Set<string>; branch: { people: Set<string>; links: Set<string> } | null;
+  /** While the tree opens: where each height falls on screen, so it grows from the top down. */ growing: { y: number; zoom: number; height: number } | null; /** Somebody just added. */ arrived: string | null }>({
+  treeId: "", selectedId: null, connected: new Set(), branch: null, growing: null, arrived: null,
 });
+
+const growthDelay = ({ y, zoom, height }: { y: number; zoom: number; height: number }, at: number) => `${Math.round(Math.min(1, Math.max(0, (at * zoom + y) / height)) * 500)}ms`;
 
 /** 0 full card · 1 and 2 portrait and first name, larger as the tree gets farther · 3 portrait only. */
 const useDistance = () => useStore((state) => { const zoom = state.transform[2]; return zoom >= 0.55 ? 0 : zoom >= 0.36 ? 1 : zoom >= 0.22 ? 2 : 3; });
 
-const PersonCard = memo(function PersonCard({ id, data: { person } }: NodeProps<FamilyNode>) {
-  const { treeId, selectedId, connected, branch } = useContext(TreeView);
+const PersonCard = memo(function PersonCard({ id, data: { person }, positionAbsoluteY }: NodeProps<FamilyNode>) {
+  const { treeId, selectedId, connected, branch, growing, arrived } = useContext(TreeView);
   const distance = useDistance();
   const selected = id === selectedId;
   // One line, so a two-line name never touches the portrait; the panel has the years as well.
   // A new tree would otherwise say "Sin fechas" on every card.
   const summary = person.whereaboutsStatus === "missing" ? "Paradero desconocido"
     : lifeYears(person) || person.lifeStatus !== "unknown" ? personSummary(person) : "";
-  return <div title={person.displayName} className={cn(
+  return <div data-card title={person.displayName} style={growing ? { animationDelay: growthDelay(growing, positionAbsoluteY) } : undefined} className={cn(
     "flex size-full cursor-pointer flex-col items-center overflow-hidden rounded-2xl border border-border-strong/35 bg-surface text-center transition-[background-color,border-color,box-shadow,opacity] duration-200 hover:border-primary hover:shadow-float",
     "in-[.react-flow__node:focus-visible]:outline-3 in-[.react-flow__node:focus-visible]:outline-offset-4 in-[.react-flow__node:focus-visible]:outline-ring",
     connected.has(id) && "border-primary",
     selected && "border-ink bg-ink text-on-ink shadow-float ring-4 ring-primary/30 hover:border-ink",
     branch && !branch.people.has(id) && "opacity-25",
+    growing && "animate-in fade-in-0 zoom-in-75 fill-mode-both animation-duration-[400ms] ease-out",
+    id === arrived && "animate-in fade-in-0 zoom-in-50 fill-mode-both animation-duration-[500ms] ease-[cubic-bezier(0.2,0.9,0.25,1.3)]",
     distance === 0 ? "px-2 pt-3" : distance === 3 ? "justify-center p-1.5" : "justify-center gap-1 px-1",
   )}>
     <Handle type="target" position={Position.Top} isConnectable={false} className="pointer-events-none! opacity-0!" />
@@ -63,15 +68,19 @@ export function roundedPath(points: [number, number][], radius = 12) {
 }
 
 const FamilyLine = memo(function FamilyLine({ id, source, target, data }: EdgeProps<FamilyEdge>) {
-  const { selectedId, branch } = useContext(TreeView);
+  const { selectedId, branch, growing } = useContext(TreeView);
   const scale = [1, 1.6, 2.6, 4][useDistance()];
   const { points, kind } = data!;
   const style: { stroke: string; dash?: number[] } = edgeStyles[kind];
   const shown = !branch || (kind === "partner" ? branch.people.has(source) && branch.people.has(target) : branch.links.has(id));
   const direct = source === selectedId || target === selectedId;
-  return <BaseEdge path={roundedPath(points)} interactionWidth={0} style={{
+  // Solid lines are drawn; a dashed one would lose its dashes, so it fades in.
+  const drawn = growing && !style.dash;
+  return <BaseEdge path={roundedPath(points)} interactionWidth={0} pathLength={drawn ? 1 : undefined}
+    className={growing ? drawn ? "draw-line" : "animate-in fade-in-0 fill-mode-both" : undefined} style={{
+    ...growing && ({ animationDelay: growthDelay(growing, points[0][1]), animationDuration: "500ms" } satisfies CSSProperties),
     stroke: style.stroke, strokeWidth: (direct ? 3 : 1.75) * scale, strokeDasharray: style.dash?.map((part) => part * scale).join(" "),
-    opacity: shown ? 1 : 0.15, transition: "opacity 200ms",
+    opacity: shown ? 1 : 0.15, transition: "opacity 200ms, stroke-width 200ms",
   }} />;
 });
 

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { NewTreeDialog } from "@/components/new-tree-dialog";
 import { PageHeader } from "@/components/page-parts";
+import { PageTransition } from "@/components/page-transition";
 import { TreeCover } from "@/components/tree-cover";
 import { cn } from "@/lib/utils";
 import { requireSession } from "@/lib/session";
@@ -45,7 +46,7 @@ export default async function DashboardPage() {
   if (!trees.length) return <FirstTree userName={user.name} />;
   const single = trees.length === 1;
 
-  return <div className="space-y-8 sm:space-y-10">
+  return <PageTransition><div className="space-y-8 sm:space-y-10">
     <PageHeader title="Mis árboles" action={<NewTreeDialog />} />
     <ul className={cn("grid gap-x-6 gap-y-10", !single && "sm:grid-cols-2", trees.length > 2 && "lg:grid-cols-3")}>
       {trees.map((tree) => {
@@ -67,5 +68,5 @@ export default async function DashboardPage() {
         </li>;
       })}
     </ul>
-  </div>;
+  </div></PageTransition>;
 }

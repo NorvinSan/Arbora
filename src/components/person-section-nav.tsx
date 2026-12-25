@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { cn } from "cn";
+import { prefersStillness } from "@/lib/motion";
 
 /** Links to the sections of the biography; marks the one being read. */
 export function PersonSectionNav({ sections }: { sections: { id: string; label: string }[] }) {
@@ -41,7 +42,7 @@ export function PersonSectionNav({ sections }: { sections: { id: string; label: 
     pinned.current = event.timeStamp + 1200;
     setActive(id);
     window.history.replaceState(null, "", `#${id}`);
-    section.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    section.scrollIntoView({ behavior: prefersStillness() ? "auto" : "smooth" });
     section.focus({ preventScroll: true });
   }
 

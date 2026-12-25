@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { PageHeader } from "@/components/page-parts";
+import { PageTransition } from "@/components/page-transition";
 import { SettingsRow } from "@/components/settings-row";
 import { TreeExport } from "@/components/tree-export";
 import { DeleteTree, TreeDetailsForm } from "@/components/tree-settings";
@@ -13,7 +14,7 @@ export default async function TreeSettingsPage({ params }: { params: Promise<{ t
   const { tree, isOwner, canEdit } = await requireTree((await params).treeId);
   const contents = canEdit ? await getTreeContents(tree.id) : null;
 
-  return <div className="page-shell max-w-4xl py-8 sm:py-12">
+  return <PageTransition><div className="page-shell max-w-4xl py-8 sm:py-12">
     <PageHeader title="Ajustes del árbol" description={contents ? undefined : "Puedes ver este árbol, pero no cambiarlo."} />
     <div className="mt-6 divide-y">
       {contents ? <>
@@ -36,5 +37,5 @@ export default async function TreeSettingsPage({ params }: { params: Promise<{ t
         <SettingsRow title="Tu acceso"><p className="leading-relaxed">Solo lectura. Para cambiar algo, pídeselo a quien creó el árbol.</p></SettingsRow>
       </>}
     </div>
-  </div>;
+  </div></PageTransition>;
 }

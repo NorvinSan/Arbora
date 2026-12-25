@@ -15,7 +15,7 @@ export function TreeSections({ treeId }: { treeId: string }) {
     { href: `${base}/stories`, label: "Historias", icon: BookOpenText, active: pathname.startsWith(`${base}/stories`) },
     { href: `${base}/settings`, label: "Ajustes", icon: Settings2, active: pathname.startsWith(`${base}/settings`) },
   ];
-  return <nav data-tabbar aria-label="Secciones del árbol" className="max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-40 max-md:border-t max-md:bg-surface max-md:pb-[env(safe-area-inset-bottom)]">
+  return <nav data-tabbar aria-label="Secciones del árbol" className="max-md:[view-transition-name:tab-bar] max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-40 max-md:border-t max-md:bg-surface max-md:pb-[env(safe-area-inset-bottom)]">
     <ul className="flex md:gap-1">
       {sections.map(({ href, label, icon: Icon, active }) => <li key={href} className="max-md:flex-1">
         <Link href={href} aria-current={active ? "page" : undefined}

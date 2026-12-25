@@ -6,7 +6,7 @@ import { UserMenu } from "@/components/user-menu";
 export function AppBar({ user, tree }: { user: { name: string; email: string }; tree?: { id: string; name: string } }) {
   return <>
     <a href="#contenido" className="fixed top-2 left-2 z-[80] -translate-y-20 rounded-lg bg-ink px-4 py-3 text-sm font-medium text-on-ink focus:translate-y-0">Saltar al contenido</a>
-    <header className="sticky top-0 z-40 h-(--bar) border-b bg-surface">
+    <header className="[view-transition-name:app-bar] sticky top-0 z-40 h-(--bar) border-b bg-surface">
       <div className="flex h-full items-center gap-2 px-3 sm:px-5">
         {tree ? <div className="flex min-w-0 flex-1 items-center gap-1 md:basis-0">
           <Link href="/dashboard" aria-label="Mis árboles" title="Mis árboles" className="grid size-11 shrink-0 place-items-center rounded-lg"><BrandMark /></Link>

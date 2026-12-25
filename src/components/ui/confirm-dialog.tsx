@@ -35,8 +35,8 @@ export function ConfirmDialog({ trigger, title, description, confirmLabel = "Eli
     <AlertDialog.Root open={open} onOpenChange={(next) => { if (!pending) { setOpen(next); setError(""); setTyped("") } }}>
       <AlertDialog.Trigger asChild>{trigger}</AlertDialog.Trigger>
       <AlertDialog.Portal>
-        <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-overlay data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-        <AlertDialog.Content className="fixed inset-x-4 top-1/2 z-[60] mx-auto max-w-md -translate-y-1/2 space-y-4 rounded-3xl border bg-surface p-6 shadow-float">
+        <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-overlay data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
+        <AlertDialog.Content className="fixed inset-x-4 top-1/2 z-[60] mx-auto max-w-md -translate-y-1/2 space-y-4 rounded-3xl border bg-surface p-6 shadow-float duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:duration-150">
           <AlertDialog.Title className="font-heading text-2xl leading-tight font-medium tracking-tight">{title}</AlertDialog.Title>
           <AlertDialog.Description asChild><div className="text-sm leading-relaxed text-muted-foreground">{description}</div></AlertDialog.Description>
           {confirmText !== undefined && <Field label={<span className="leading-snug font-normal [overflow-wrap:anywhere]">Para confirmar, escribe <strong className="font-semibold">{confirmText}</strong></span>}>{(field) =>
