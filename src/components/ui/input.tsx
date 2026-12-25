@@ -1,18 +1,22 @@
 import * as React from "react"
+import { ChevronDown } from "lucide-react"
 import { cn } from "cn"
 
-function Input({ className, type, ...props }: React.ComponentProps<"input">) {
+function Input({ className, ...props }: React.ComponentProps<"input">) {
+  return <input data-slot="input" className={cn("control h-11", className)} {...props} />
+}
+
+function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
+  return <textarea data-slot="textarea" className={cn("control min-h-24 py-2.5 leading-relaxed", className)} {...props} />
+}
+
+function NativeSelect({ className, children, ...props }: React.ComponentProps<"select">) {
   return (
-    <input
-      type={type}
-      data-slot="input"
-      className={cn(
-        "h-11 w-full min-w-0 rounded-xl border border-input bg-white px-3.5 py-2 text-base shadow-xs transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-60 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm",
-        className
-      )}
-      {...props}
-    />
+    <span className="relative block w-full">
+      <select data-slot="select" className={cn("control h-11 appearance-none pr-9", className)} {...props}>{children}</select>
+      <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground" />
+    </span>
   )
 }
 
-export { Input }
+export { Input, Textarea, NativeSelect }

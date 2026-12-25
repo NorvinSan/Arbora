@@ -1,8 +1,19 @@
-type AuthError = { code?: string; status?: number } | null;
+import type { ActionResult } from "@/lib/action-result";
 
-export function authErrorMessage(error: AuthError, context: "register" | "login" | "profile" | "password" | "logout") {
+type AuthError = { code?: string; status?: number } | null;
+type AuthContext = "register" | "login" | "profile" | "password" | "logout";
+
+/** Lets an authClient call be used wherever a server action is expected. */
+export async function authResult(request: Promise<{ error: AuthError }>, context: AuthContext): Promise<ActionResult> {
+  const { error } = await request;
+  return error ? { ok: false, message: authErrorMessage(error, context) } : { ok: true };
+}
+
+export function authErrorMessage(error: AuthError, context: AuthContext) {
   if (error?.status === 503) return "La autenticación no está configurada o no está disponible. Inténtalo más tarde.";
   if (error?.status === 429) return "Demasiados intentos. Espera un momento antes de volver a intentarlo.";
+
+  if (error?.status === 401 && context === "password") return "Tu sesión ha terminado. Vuelve a iniciar sesión.";
 
   switch (error?.code) {
     case "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL":
@@ -10,7 +21,7 @@ export function authErrorMessage(error: AuthError, context: "register" | "login"
     case "INVALID_EMAIL_OR_PASSWORD":
       return "El correo o la contraseña no son correctos.";
     case "INVALID_EMAIL":
-      return "Introduce un correo electrónico válido.";
+      return "Escribe un correo válido, como nombre@ejemplo.com.";
     case "PASSWORD_TOO_SHORT":
       return "La contraseña debe tener al menos 8 caracteres.";
     case "PASSWORD_TOO_LONG":

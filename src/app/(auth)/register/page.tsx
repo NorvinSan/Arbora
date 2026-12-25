@@ -1,8 +1,13 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { AuthForm } from "@/components/auth-form";
+import { RegisterForm } from "@/components/auth-form";
+import { safeNext } from "@/lib/safe-next";
 import { getCurrentSession } from "@/lib/session";
 
-export default async function RegisterPage() {
-  if (await getCurrentSession()) redirect("/dashboard");
-  return <AuthForm mode="register" />;
+export const metadata: Metadata = { title: "Crear cuenta" };
+
+export default async function RegisterPage({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
+  const next = safeNext((await searchParams).next);
+  if (await getCurrentSession()) redirect(next);
+  return <RegisterForm next={next} />;
 }

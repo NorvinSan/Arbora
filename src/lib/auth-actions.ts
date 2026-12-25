@@ -6,7 +6,7 @@ import { isAuthConfigured } from "@/lib/auth-config";
 import { sessionExpired, type ActionResult } from "@/lib/action-result";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { getCurrentSession } from "@/lib/session";
-import { nameSchema, passwordSchema } from "@/lib/form-schemas";
+import { nameSchema } from "@/lib/form-schemas";
 
 type Context = Parameters<typeof authErrorMessage>[1];
 
@@ -33,23 +33,6 @@ export async function updateNameAction(input: unknown): Promise<ActionResult> {
     return { ok: true };
   } catch (error) {
     return failure(error, "profile");
-  }
-}
-
-export async function changePasswordAction(input: unknown): Promise<ActionResult> {
-  if (!await getCurrentSession()) return sessionExpired;
-  const parsed = passwordSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, message: parsed.error.issues[0].message };
-
-  try {
-    const auth = await getAuth();
-    await auth.api.changePassword({
-      body: { currentPassword: parsed.data.currentPassword, newPassword: parsed.data.newPassword, revokeOtherSessions: true },
-      headers: await headers(),
-    });
-    return { ok: true };
-  } catch (error) {
-    return failure(error, "password");
   }
 }
 

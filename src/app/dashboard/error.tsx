@@ -1,15 +1,20 @@
 "use client";
 
+import Link from "next/link";
+import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
-import { CircleAlert } from "lucide-react";
 
-export default function DashboardError({ reset }: { error: Error; reset: () => void }) {
-  return (
-    <div role="alert" className="soft-panel mx-auto max-w-xl space-y-4 p-8 sm:p-10">
-      <span className="flex size-12 items-center justify-center rounded-xl bg-red-50 text-red-700"><CircleAlert className="size-6" /></span>
-      <h1 className="section-title">No se pudo cargar tu espacio</h1>
-      <p className="text-sm text-[#607266]">Comprueba la conexión e inténtalo de nuevo.</p>
-      <Button onClick={reset}>Reintentar</Button>
+// Replaces the area's own bar and <main>, so it brings both.
+export default function DashboardError({ retry }: { error: unknown; retry: () => void }) {
+  return <main className="page-shell flex min-h-dvh flex-col py-6">
+    <Brand href="/dashboard" label="Arbora, mis árboles" className="w-fit" />
+    <div role="alert" className="my-auto max-w-lg space-y-5 py-16">
+      <h1 className="page-title">No pudimos cargar esta página.</h1>
+      <p className="text-muted-foreground">Tus datos siguen guardados. Puede ser la conexión o un fallo nuestro: prueba otra vez en un momento.</p>
+      <div className="flex flex-wrap gap-3">
+        <Button type="button" onClick={() => retry()}>Reintentar</Button>
+        <Button asChild variant="outline"><Link href="/dashboard">Ir a mis árboles</Link></Button>
+      </div>
     </div>
-  );
+  </main>;
 }

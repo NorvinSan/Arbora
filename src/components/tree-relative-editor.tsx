@@ -1,76 +1,118 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm, useWatch } from "react-hook-form";
+import { useEffect, useId, useImperativeHandle, useMemo, useRef, type RefObject } from "react";
+import { useWatch } from "react-hook-form";
 import type { z } from "zod";
+import { HistoricalDateField } from "@/components/historical-date-field";
+import { Choices } from "@/components/people-choices";
+import { PersonPortrait } from "@/components/person-portrait";
+import { TreeDetails, TreePersonDetails } from "@/components/tree-person-details";
+import { lineage, type Families, type RelativeKind } from "@/components/tree-family";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { addRelativeAction } from "@/lib/tree-relative-actions";
+import { Field, FormError } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Modal } from "@/components/ui/modal";
+import { useActionForm } from "@/hooks/use-action-form";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
+import type { FamilyPerson } from "@/lib/family-graph";
+import { foldText, searchableName } from "@/lib/fold-text";
+import { partnershipKindLabels, personSummary, relationTypeLabels } from "@/lib/labels";
 import { addRelativeSchema } from "@/lib/tree-form-schemas";
+import { addRelativeAction } from "@/lib/tree-relative-actions";
 
-export type RelativeKind = "parent" | "child" | "partner";
-const titles: Record<RelativeKind, string> = { parent: "Agregar padre/madre", child: "Agregar hijo/a", partner: "Agregar pareja" };
+export type AddedRelative = { id: string; values: z.output<typeof addRelativeSchema> };
+export const relativeLabels: Record<RelativeKind, string> = { parent: "madre o padre", partner: "pareja", child: "hijo o hija" };
 
-export function TreeRelativeEditor({ treeId, anchor, relationship, people, onClose, onSaved }: {
-  treeId: string; anchor: { id: string; displayName: string }; relationship: RelativeKind;
-  people: { id: string; displayName: string }[]; onClose: () => void; onSaved: (id: string) => Promise<void>;
+const choices = <T extends string>(labels: Record<T, string>, order: T[]) => order.map((value) => ({ value, label: labels[value] }));
+
+export function TreeRelativeEditor({ treeId, anchor, relationship, families, mayLeave, onClose, onSaved }: {
+  treeId: string; anchor: FamilyPerson; relationship: RelativeKind; families: Families; mayLeave: RefObject<(() => boolean) | null>; onClose: () => void; onSaved: (added: AddedRelative) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    element.querySelector<HTMLInputElement>("#relative-display")?.focus();
-    return () => element.close();
-  }, []);
-  const [error, setError] = useState("");
-  const { register, control, handleSubmit, formState: { errors, isSubmitting, isDirty } } = useForm<z.input<typeof addRelativeSchema>, unknown, z.output<typeof addRelativeSchema>>({
-    resolver: zodResolver(addRelativeSchema),
+  const formId = useId();
+  const nameInput = useRef<HTMLInputElement | null>(null), chosenCard = useRef<HTMLDivElement>(null);
+  const own = families.of(anchor.id);
+  const { form, submit, error, pending, errors } = useActionForm({
+    schema: addRelativeSchema,
     defaultValues: {
       treeId, anchorId: anchor.id, relationship, personMode: "new", existingId: "",
       person: { displayName: "", givenName: "", familyName: "", lifeStatus: "unknown", whereaboutsStatus: "unknown" },
-      relationType: "other", kind: "partnership", startDate: "", endDate: "",
+      relationType: "biological", kind: "partnership", startDate: "", startQualifier: "exact", endDate: "", endQualifier: "exact",
+      otherParentId: relationship === "child" && own.partners.length === 1 ? own.partners[0].person.id : "",
     },
+    action: addRelativeAction,
+    onSuccess: ({ id }, values) => onSaved({ id, values }),
   });
-  const personMode = useWatch({ control, name: "personMode" });
-  const submit = handleSubmit(async (values) => {
-    setError("");
-    try {
-      const response = await addRelativeAction(values);
-      if (!response.ok) { setError(response.message); return; }
-      await onSaved(response.id);
-    } catch { setError("No se pudo actualizar el árbol. Comprueba los cambios e inténtalo de nuevo."); }
+  const { control, register, setValue, formState } = form;
+  const [name, existingId, otherParentId, relationType, kind, startDate, startQualifier, endDate, endQualifier] = useWatch({
+    control, name: ["person.displayName", "existingId", "otherParentId", "relationType", "kind", "startDate", "startQualifier", "endDate", "endQualifier"],
   });
+  const mayClose = useUnsavedGuard(formState.isDirty && !pending);
+  // Lets the browser's Back button ask the same question as "Cancelar".
+  useImperativeHandle(mayLeave, () => () => !pending && mayClose(), [mayClose, pending]);
+  const chosen = existingId ? families.people.get(existingId) : undefined;
+  useEffect(() => { if (chosen) chosenCard.current?.querySelector("button")?.focus(); }, [chosen]);
 
-  function cancel() {
-    if (!isSubmitting && (!isDirty || window.confirm("¿Descartar los cambios sin guardar?"))) onClose();
+  // Only people who could really take this place: nobody already linked, nobody who would become their own ancestor.
+  const candidates = useMemo(() => {
+    const taken = lineage(families, anchor.id, relationship === "parent" ? "children" : "parents");
+    if (relationship === "partner") taken.clear();
+    taken.add(anchor.id);
+    for (const { person } of families.of(anchor.id)[relationship === "parent" ? "parents" : relationship === "child" ? "children" : "partners"]) taken.add(person.id);
+    return [...families.people.values()].filter((person) => !taken.has(person.id)).map((person) => ({ person, words: searchableName(person).split(/\s+/) }));
+  }, [families, anchor.id, relationship]);
+  const typed = foldText(name ?? "").split(/\s+/).filter(Boolean);
+  const matches = typed.join("").length < 2 ? [] : candidates.filter(({ words }) => typed.every((part) => words.some((word) => word.startsWith(part)))).slice(0, 4);
+
+  const options = { shouldDirty: true, shouldValidate: formState.isSubmitted };
+  function choose(person: FamilyPerson | null) {
+    setValue("personMode", person ? "existing" : "new", { shouldDirty: true });
+    setValue("existingId", person?.id ?? "", { shouldDirty: true });
+    if (person) form.clearErrors("person"); else requestAnimationFrame(() => nameInput.current?.focus());
   }
+  const { ref: registerName, ...nameField } = register("person.displayName");
+  const label = relativeLabels[relationship];
 
-  return <dialog ref={dialog} aria-label={titles[relationship]}
-    onCancel={(event) => { event.preventDefault(); cancel(); }}
-    className="fixed inset-0 m-auto max-h-[90dvh] w-[min(94vw,28rem)] overflow-y-auto rounded-3xl border bg-white p-5 text-[#173d30] shadow-2xl backdrop:bg-[#0c2822]/55 sm:p-7">
-    <div className="mb-4 flex items-start justify-between gap-3">
-      <div><h3 className="font-heading text-lg font-semibold text-[#193d2b]">{titles[relationship]}</h3><p className="mt-1 text-sm text-[#607266]">{relationship === "parent" ? "Progenitor/a de" : relationship === "child" ? "Hijo/a de" : "Pareja de"} <strong>{anchor.displayName}</strong></p></div>
-      <button type="button" className="text-link text-sm" disabled={isSubmitting} onClick={cancel}>Cerrar</button>
-    </div>
-    <form noValidate onSubmit={submit} className="space-y-4">
-      <div className="space-y-2"><Label htmlFor="relative-mode">Persona</Label><select id="relative-mode" className="field-select" disabled={isSubmitting} {...register("personMode")}><option value="new">Crear persona nueva</option><option value="existing">Seleccionar existente</option></select></div>
-      {personMode === "new" ? <div className="space-y-3">
-        <div className="space-y-1"><Label htmlFor="relative-display">Nombre para mostrar</Label><input id="relative-display" className="field-select" aria-invalid={!!errors.person?.displayName} disabled={isSubmitting} {...register("person.displayName")} />{errors.person?.displayName && <p role="alert" className="text-sm text-red-700">{errors.person.displayName.message}</p>}</div>
-        <details className="space-y-3"><summary className="text-link cursor-pointer text-sm">Más datos (opcional)</summary>
-          <div className="space-y-1"><Label htmlFor="relative-given">Nombre (opcional)</Label><input id="relative-given" className="field-select" disabled={isSubmitting} {...register("person.givenName")} />{errors.person?.givenName && <p role="alert" className="text-sm text-red-700">{errors.person.givenName.message}</p>}</div>
-          <div className="space-y-1"><Label htmlFor="relative-family">Apellidos (opcional)</Label><input id="relative-family" className="field-select" disabled={isSubmitting} {...register("person.familyName")} />{errors.person?.familyName && <p role="alert" className="text-sm text-red-700">{errors.person.familyName.message}</p>}</div>
-          <div className="space-y-1"><Label htmlFor="relative-life">Estado vital</Label><select id="relative-life" className="field-select" disabled={isSubmitting} {...register("person.lifeStatus")}><option value="unknown">Desconocido</option><option value="living">Vive</option><option value="deceased">Falleció</option></select></div>
-          <div className="space-y-1"><Label htmlFor="relative-whereabouts">Paradero</Label><select id="relative-whereabouts" className="field-select" disabled={isSubmitting} {...register("person.whereaboutsStatus")}><option value="unknown">Desconocido</option><option value="known">Conocido</option><option value="missing">Desaparecido/a</option></select></div>
-        </details>
-      </div> : <div className="space-y-1"><Label htmlFor="relative-existing">Familiar existente</Label><select id="relative-existing" className="field-select" disabled={isSubmitting} aria-invalid={!!errors.existingId} {...register("existingId")}><option value="">Selecciona una persona</option>{people.filter((member) => member.id !== anchor.id).map((member) => <option key={member.id} value={member.id}>{member.displayName} · {member.id.slice(0, 8)}</option>)}</select>{errors.existingId && <p role="alert" className="text-sm text-red-700">{errors.existingId.message}</p>}</div>}
-      {relationship === "partner" ? <>
-        <div className="space-y-1"><Label htmlFor="relative-kind">Tipo de relación</Label><select id="relative-kind" className="field-select" disabled={isSubmitting} {...register("kind")}><option value="partnership">Pareja</option><option value="union">Unión</option><option value="marriage">Matrimonio</option></select></div>
-        <div className="space-y-1"><Label htmlFor="relative-start">Inicio (opcional)</Label><input id="relative-start" type="date" className="field-select" disabled={isSubmitting} {...register("startDate")} />{errors.startDate && <p role="alert" className="text-sm text-red-700">{errors.startDate.message}</p>}</div>
-        <div className="space-y-1"><Label htmlFor="relative-end">Fin (opcional)</Label><input id="relative-end" type="date" className="field-select" disabled={isSubmitting} {...register("endDate")} />{errors.endDate && <p role="alert" className="text-sm text-red-700">{errors.endDate.message}</p>}</div>
-      </> : <div className="space-y-1"><Label htmlFor="relative-type">Tipo de parentesco</Label><select id="relative-type" className="field-select" disabled={isSubmitting} {...register("relationType")}><option value="other">No especificado</option><option value="biological">Biológico</option><option value="adoptive">Adoptivo</option></select></div>}
-      {error && <p role="alert" className="form-error">{error}</p>}
-      <div className="flex flex-wrap gap-2"><Button type="submit" disabled={isSubmitting}>{isSubmitting ? "Guardando…" : "Guardar vínculo"}</Button><Button type="button" variant="outline" disabled={isSubmitting} onClick={cancel}>Cancelar</Button></div>
+  return <Modal open onOpenChange={onClose} busy={pending} onRequestClose={mayClose} initialFocusRef={nameInput}
+    title={`Agregar ${label}`} description={<span className="line-clamp-2 [overflow-wrap:anywhere]">de {anchor.displayName}</span>}
+    footer={<>
+      <Button type="button" variant="ghost" disabled={pending} onClick={() => { if (mayClose()) onClose(); }}>Cancelar</Button>
+      <Button type="submit" form={formId} disabled={pending}>{pending ? "Agregando…" : `Agregar ${label}`}</Button>
+    </>}>
+    <form id={formId} noValidate onSubmit={submit} className="space-y-6">
+      {chosen ? <div ref={chosenCard} className="flex items-center gap-3 rounded-xl border border-primary bg-tint p-3">
+        <PersonRow treeId={treeId} person={chosen} />
+        <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => choose(null)}>Cambiar</Button>
+      </div> : <div className="space-y-3">
+        <Field label="Nombre" error={errors.person?.displayName?.message}>
+          {(field) => <Input {...field} {...nameField} ref={(element) => { registerName(element); nameInput.current = element; }} maxLength={120} autoComplete="off" autoCapitalize="words" placeholder="Como la conoce la familia" disabled={pending} />}
+        </Field>
+        <div aria-live="polite">{matches.length > 0 && <div className="space-y-1.5">
+          <p className="text-sm text-muted-foreground">¿Es alguna de estas personas?</p>
+          <ul className="-mx-2">{matches.map(({ person }) => <li key={person.id}>
+            <button type="button" disabled={pending} onClick={() => choose(person)} className="flex min-h-13 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-tint"><PersonRow treeId={treeId} person={person} /></button>
+          </li>)}</ul>
+        </div>}</div>
+      </div>}
+
+      {relationship === "child" && own.partners.length > 0 && <Choices legend="¿Quién es la otra madre o padre?" value={otherParentId ?? ""} disabled={pending} onChange={(value) => setValue("otherParentId", value, options)}
+        options={[...own.partners.map(({ person }) => ({ value: person.id, label: <span className="flex min-w-0 items-center gap-2 py-1"><PersonPortrait treeId={treeId} mediaId={person.profileMediaId} name={person.displayName} className="size-7" /><span className="truncate">{person.displayName}</span></span> })), { value: "", label: "Otra persona o no lo sé" }]} />}
+      {relationship === "partner"
+        ? <Choices legend="Tipo de relación" value={kind} disabled={pending} onChange={(value) => setValue("kind", value, options)} options={choices(partnershipKindLabels, ["partnership", "union", "marriage"])} />
+        : <Choices legend="Vínculo" value={relationType} disabled={pending} onChange={(value) => setValue("relationType", value, options)} options={choices(relationTypeLabels, ["biological", "adoptive", "other"])} />}
+
+      {relationship === "partner" && <TreeDetails label="Agregar fechas" invalid={!!errors.startDate || !!errors.endDate}>
+        <HistoricalDateField legend="Desde" optional={false} value={startDate} onChange={(value) => setValue("startDate", value, options)} qualifier={startQualifier} onQualifierChange={(value) => setValue("startQualifier", value, options)} error={errors.startDate?.message} disabled={pending} />
+        <HistoricalDateField legend="Hasta" optional={false} value={endDate} onChange={(value) => setValue("endDate", value, options)} qualifier={endQualifier} onQualifierChange={(value) => setValue("endQualifier", value, options)} error={errors.endDate?.message} disabled={pending} />
+      </TreeDetails>}
+      {!chosen && <TreePersonDetails disabled={pending} fields={{
+        givenName: register("person.givenName"), familyName: register("person.familyName"), lifeStatus: register("person.lifeStatus"), whereaboutsStatus: register("person.whereaboutsStatus"),
+      }} />}
+      <FormError>{error}</FormError>
     </form>
-  </dialog>;
+  </Modal>;
+}
+
+function PersonRow({ treeId, person }: { treeId: string; person: FamilyPerson }) {
+  return <><PersonPortrait treeId={treeId} mediaId={person.profileMediaId} name={person.displayName} className="size-10" />
+    <span className="min-w-0 flex-1"><span className="line-clamp-2 text-sm leading-tight font-medium [overflow-wrap:anywhere]">{person.displayName}</span><span className="block truncate text-sm text-muted-foreground">{personSummary(person)}</span></span></>;
 }

@@ -1,7 +1,13 @@
 "use client";
 
+import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 
-export default function StoriesError({ reset }: { error: Error; reset: () => void }) {
-  return <div role="alert" className="soft-panel space-y-4 p-8"><h1 className="section-title">No se pudieron cargar las historias familiares</h1><p className="text-sm text-[#607266]">Comprueba la conexión e inténtalo de nuevo.</p><Button onClick={reset}>Reintentar</Button></div>;
+export default function StoriesError({ error, retry }: { error: unknown; retry: () => void }) {
+  useEffect(() => { console.error(error); }, [error]);
+  return <div role="alert" className="page-shell flex flex-col items-start gap-4 py-12 sm:py-20">
+    <h1 className="page-title">No pudimos abrir las historias</h1>
+    <p className="text-muted-foreground">Siguen guardadas. Comprueba la conexión e inténtalo de nuevo.</p>
+    <Button type="button" onClick={() => retry()}>Volver a intentarlo</Button>
+  </div>;
 }

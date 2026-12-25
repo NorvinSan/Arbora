@@ -47,6 +47,27 @@ test("acontecimientos: CRUD, fechas parciales, orden, aislamiento, roles e integ
     assert.equal(events.find((event) => event.id === eventId)?.title, "Trabajo");
     assert.deepEqual(await deletePersonEvent(owner, { treeId, personId, eventId }), { ok: true });
     assert.equal((await getPersonEvents(treeId, personId)).length, 3);
+
+    const lifeStatus = async (id: string) => (await pool.query("select life_status from person where id = $1", [id])).rows[0].life_status;
+    const sibling = { ...data, personId: siblingId };
+    const only = async () => (await getPersonEvents(treeId, siblingId))[0].id;
+    // Birth and death must stay in order, compared only at the precision both dates have.
+    assert.deepEqual(await createPersonEvent(owner, { ...sibling, type: "birth", title: "Nacimiento", date: "1950-06" }), { ok: true });
+    const early = await createPersonEvent(owner, { ...sibling, type: "death", title: "Fallecimiento", date: "1949" });
+    assert.equal(early.ok, false);
+    if (!early.ok) assert.match(early.message, /anterior al nacimiento/);
+    assert.equal(await lifeStatus(siblingId), "unknown", "Un fallecimiento rechazado no cambia el estado vital.");
+    // The only event may change type: it is not compared with its own old date.
+    assert.deepEqual(await updatePersonEvent(owner, { ...sibling, eventId: await only(), type: "death", title: "Fallecimiento", date: "1949" }), { ok: true });
+    assert.equal(await lifeStatus(siblingId), "deceased");
+    assert.equal((await createPersonEvent(owner, { ...sibling, type: "birth", title: "Nacimiento", date: "1949-01-01" })).ok, true, "Un año basta para no contradecir una fecha completa.");
+    const birthId = (await getPersonEvents(treeId, siblingId)).find((event) => event.type === "birth")!.id;
+    assert.equal((await updatePersonEvent(editor, { ...sibling, eventId: birthId, type: "birth", title: "Nacimiento", date: "1951" })).ok, false);
+    assert.equal((await updatePersonEvent(editor, { ...sibling, eventId: birthId, type: "birth", title: "Nacimiento", date: "" })).ok, true);
+    const deathId = (await getPersonEvents(treeId, siblingId)).find((event) => event.type === "death")!.id;
+    assert.deepEqual(await deletePersonEvent(owner, { treeId, personId: siblingId, eventId: deathId }), { ok: true });
+    assert.equal(await lifeStatus(siblingId), "deceased", "Quitar el momento no adivina que la persona vive.");
+    assert.equal(await lifeStatus(personId), "unknown", "Los momentos de otra persona no la afectan.");
     assert.equal((await pool.query("select count(*)::int as count from person where tree_id = $1", [treeId])).rows[0].count, 2);
     assert.equal((await pool.query("select count(*)::int as count from parent_child where tree_id = $1", [treeId])).rows[0].count, 1);
     assert.equal((await pool.query("select count(*)::int as count from partnership where tree_id = $1", [treeId])).rows[0].count, 1);

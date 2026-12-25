@@ -13,10 +13,11 @@ export async function importTreeGedcom(userId: string, name: string, parsed: Ged
     const ids = new Map(parsed.people.map((member) => [member.id, randomUUID()]));
     for (let i = 0; i < parsed.people.length; i += 300) await tx.insert(person).values(parsed.people.slice(i, i + 300).map((member) => ({
       id: ids.get(member.id)!, treeId, displayName: member.displayName, givenName: member.givenName,
-      familyName: member.familyName, biography: member.biography, lifeStatus: member.lifeStatus,
+      familyName: member.familyName, preferredName: member.preferredName, biography: member.biography,
+      lifeStatus: member.lifeStatus, whereaboutsStatus: member.whereaboutsStatus,
     })));
     for (let i = 0; i < parsed.parents.length; i += 300) await tx.insert(parentChild).values(parsed.parents.slice(i, i + 300).map((link) => ({
-      treeId, parentId: ids.get(link.parentId)!, childId: ids.get(link.childId)!, relationType: link.relationType,
+      treeId, parentId: ids.get(link.parentId)!, childId: ids.get(link.childId)!, relationType: link.relationType, notes: link.notes,
     })));
     for (let i = 0; i < parsed.partners.length; i += 300) await tx.insert(partnership).values(parsed.partners.slice(i, i + 300).map((couple) => {
       const [personAId, personBId] = [ids.get(couple.personAId)!, ids.get(couple.personBId)!].sort();

@@ -1,15 +1,10 @@
 "use server";
 
 import { requireSession } from "@/lib/session";
-import { getTreeBranch, searchTreePeople } from "@/lib/tree-exploration";
+import { getTreeBranch } from "@/lib/tree-exploration";
 import { getAccessibleTreeGraph } from "@/lib/tree-graph-data";
-import { z } from "zod";
+import { isUuid } from "@/lib/uuid";
 import type { BranchMode } from "@/lib/tree-exploration-options";
-
-export async function searchTreePeopleAction(treeId: string, query: string) {
-  const { user } = await requireSession();
-  return searchTreePeople(user.id, treeId, query);
-}
 
 export async function getTreeBranchAction(treeId: string, personId: string, mode: BranchMode, generations: number) {
   const { user } = await requireSession();
@@ -18,6 +13,6 @@ export async function getTreeBranchAction(treeId: string, personId: string, mode
 
 export async function getTreeGraphAction(treeId: string) {
   const { user } = await requireSession();
-  if (!z.uuid().safeParse(treeId).success) return null;
+  if (!isUuid(treeId)) return null;
   return getAccessibleTreeGraph(user.id, treeId);
 }

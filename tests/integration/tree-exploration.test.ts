@@ -6,12 +6,12 @@ import { Pool } from "pg";
 
 config({ path: ".env.local", quiet: true });
 
-test("búsqueda y ramas: cuatro generaciones, adopción, caminos múltiples, lector y aislamiento", { timeout: 60_000 }, async () => {
+test("ramas: cuatro generaciones, adopción, caminos múltiples, lector y aislamiento", { timeout: 60_000 }, async () => {
   const url = process.env.DATABASE_URL;
   assert.ok(url, "Configura .env.local para las pruebas de integración.");
   assert.ok(["localhost", "127.0.0.1"].includes(new URL(url).hostname), "Solo se usa PostgreSQL local.");
-  const { searchTreePeople, getTreeBranch } = await import("../../src/lib/tree-exploration");
-  const { buildFamilyGraph } = await import("../../src/lib/family-graph");
+  const { getTreeBranch } = await import("../../src/lib/tree-exploration");
+  const { layoutFamilyGraph } = await import("../../src/lib/family-graph");
   const pool = new Pool({ connectionString: url });
   const [owner, reader, outsider] = Array.from({ length: 3 }, () => randomUUID());
   const [treeId, otherTree] = [randomUUID(), randomUUID()];
@@ -43,13 +43,6 @@ test("búsqueda y ramas: cuatro generaciones, adopción, caminos múltiples, lec
     const [p, q] = [parent, grand].sort();
     await pool.query("insert into partnership (tree_id, person_a_id, person_b_id, kind) values ($1, $2, $3, 'partnership')", [treeId, p, q]);
 
-    assert.deepEqual((await searchTreePeople(reader, treeId, "ELENA RIVERA")).map((r) => r.id).sort(), [great, grand].sort());
-    assert.deepEqual((await searchTreePeople(reader, treeId, "riv")).map((r) => r.id).sort(), [great, grand, parent].sort());
-    assert.deepEqual((await searchTreePeople(reader, treeId, "nOr")).map((r) => r.id).sort(), [child, secondChild].sort());
-    assert.deepEqual((await searchTreePeople(reader, treeId, "LUCÍA RIVERA")).map((r) => r.id), [parent]);
-    assert.deepEqual(await searchTreePeople(reader, treeId, "%"), []);
-    assert.deepEqual(await searchTreePeople(outsider, treeId, "Nora"), []);
-    assert.deepEqual(await searchTreePeople(reader, otherTree, "Nora"), []);
 
     const direct = await getTreeBranch(reader, treeId, child, "ancestors", 1);
     assert.deepEqual(direct?.personIds.sort(), [child, parent, adoptiveParent].sort());
@@ -65,13 +58,24 @@ test("búsqueda y ramas: cuatro generaciones, adopción, caminos múltiples, lec
     assert.equal(await getTreeBranch(outsider, treeId, child, "ancestors", 4), null);
     assert.equal(await getTreeBranch(reader, treeId, otherPerson, "ancestors", 4), null);
     assert.equal(await getTreeBranch(reader, treeId, child, "ancestors", 1000), null);
-    const graph = buildFamilyGraph({
+
+    // A grandmother adopts her grandchild: once both are reached at the same depth their only link must still show.
+    const [heir, grandchild, adopter] = Array.from({ length: 3 }, () => randomUUID());
+    for (const [id, name] of [[heir, "Ana"], [grandchild, "Beto"], [adopter, "Carla"]]) await pool.query("insert into person (id, tree_id, display_name) values ($1, $2, $3)", [id, treeId, name]);
+    for (const [from, to, type] of [[grandchild, heir, "biological"], [adopter, heir, "biological"], [adopter, grandchild, "adoptive"]]) {
+      await pool.query("insert into parent_child (tree_id, parent_id, child_id, relation_type) values ($1, $2, $3, $4)", [treeId, from, to, type]);
+    }
+    const level = await getTreeBranch(reader, treeId, heir, "ancestors", 4);
+    assert.deepEqual(level?.personIds.sort(), [heir, grandchild, adopter].sort());
+    assert.ok(level?.edges.some((edge) => edge.parentId === adopter && edge.childId === grandchild && edge.relationType === "adoptive"));
+    assert.equal(level?.edges.length, 3);
+    const graph = layoutFamilyGraph({
       people: [great, grand, parent, adoptiveParent, child, secondChild].map((id) => ({ id, displayName: id, lifeStatus: "unknown" as const, whereaboutsStatus: "unknown" as const })),
       parents: [{ parentId: adoptiveParent, childId: child, relationType: "adoptive" }],
       partners: [{ personAId: parent, personBId: adoptiveParent }, { personAId: parent, personBId: grand }],
     });
     assert.equal(graph.edges.filter((edge) => edge.id.startsWith("partner:")).length, 2);
-    assert.equal(graph.edges.find((edge) => edge.id === `parent:${adoptiveParent}:${child}`)?.label, "Adopción");
+    assert.equal(graph.edges.find((edge) => edge.id === `parent:${adoptiveParent}:${child}`)?.data?.kind, "adoptive");
   } finally {
     await pool.query("delete from family_tree where id in ($1, $2)", [treeId, otherTree]);
     await pool.query('delete from "user" where id = any($1::text[])', [[owner, reader, outsider]]);

@@ -1,8 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { storySchema, updateStorySchema, deleteStorySchema, storyParticipantSchema } from "@/lib/story-form-schemas";
-import { createFamilyStory, updateFamilyStory, deleteFamilyStory, addStoryParticipant, removeStoryParticipant } from "@/lib/family-stories";
+import { storySchema, updateStorySchema, deleteStorySchema } from "@/lib/story-form-schemas";
+import { createFamilyStory, updateFamilyStory, deleteFamilyStory } from "@/lib/family-stories";
 import { validatedAction } from "@/lib/validated-action";
 import type { ActionResult } from "@/lib/action-result";
 
@@ -13,9 +13,9 @@ function refreshStory(treeId: string, storyId?: string) {
   revalidatePath("/dashboard/trees/[treeId]/people/[personId]", "page");
 }
 
-const saveError = () => "No se pudo guardar el relato. Inténtalo de nuevo.";
+const saveError = () => "No se pudo guardar la historia. Inténtalo de nuevo.";
 
-export async function createStoryAction(input: unknown): Promise<ActionResult> {
+export async function createStoryAction(input: unknown): Promise<ActionResult<{ id: string }>> {
   return validatedAction(input, storySchema, "createStory", createFamilyStory,
     ({ treeId }) => refreshStory(treeId), saveError);
 }
@@ -27,15 +27,7 @@ export async function updateStoryAction(input: unknown): Promise<ActionResult> {
 
 export async function deleteStoryAction(input: unknown): Promise<ActionResult> {
   return validatedAction(input, deleteStorySchema, "deleteStory", deleteFamilyStory,
-    ({ treeId, storyId }) => refreshStory(treeId, storyId), saveError);
-}
-
-export async function addStoryParticipantAction(input: unknown): Promise<ActionResult> {
-  return validatedAction(input, storyParticipantSchema, "addStoryParticipant", addStoryParticipant,
-    ({ treeId, storyId }) => refreshStory(treeId, storyId), saveError);
-}
-
-export async function removeStoryParticipantAction(input: unknown): Promise<ActionResult> {
-  return validatedAction(input, storyParticipantSchema, "removeStoryParticipant", removeStoryParticipant,
-    ({ treeId, storyId }) => refreshStory(treeId, storyId), saveError);
+    // Revalidating the deleted story's own page would flash a 404 before the caller navigates.
+    ({ treeId }) => { revalidatePath(`/dashboard/trees/${treeId}`); revalidatePath(`/dashboard/trees/${treeId}/stories`); },
+    () => "No se pudo eliminar la historia. Inténtalo de nuevo.");
 }
