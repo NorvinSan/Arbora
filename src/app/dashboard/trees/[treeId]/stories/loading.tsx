@@ -1,3 +1,14 @@
+const bar = "rounded-md bg-muted";
+
 export default function StoriesLoading() {
-  return <div role="status" className="soft-panel animate-pulse space-y-4 p-8"><div className="h-5 w-32 rounded-lg bg-[#e5eee1]" /><div className="h-9 w-2/3 rounded-lg bg-[#e5eee1]" /><p className="text-sm text-[#607266]">Cargando historias familiares…</p></div>;
+  return <div role="status" className="page-shell py-8 sm:py-12">
+    <span className="sr-only">Cargando historias…</span>
+    <div aria-hidden="true" className="animate-pulse">
+      <div className={`${bar} h-11 w-56 max-w-full`} />
+      <div className="mt-12 max-w-2xl space-y-4">
+        <div className={`${bar} h-8 w-3/4`} />
+        <div className={`${bar} h-5`} /><div className={`${bar} h-5`} /><div className={`${bar} h-5 w-2/3`} />
+      </div>
+    </div>
+  </div>;
 }

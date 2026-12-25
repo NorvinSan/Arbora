@@ -1,95 +1,146 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useRouter } from "next/navigation";
+import { FileText, FileUp } from "lucide-react";
+import { cn } from "cn";
+import type { NewTreeFormProps } from "@/components/create-tree-form";
+import { Button } from "@/components/ui/button";
+import { Field, FormError } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
+import { glanceAtGedcom, type GedcomGlance } from "@/lib/gedcom-glance";
 import { confirmGedcomAction, previewGedcomAction } from "@/lib/gedcom-import-actions";
-import { canReviewGedcom, gedcomFileProblem, nameAfterGedcomFileChange, type GedcomTreeName } from "@/lib/gedcom-import-input";
+import { gedcomFileProblem, nameAfterGedcomFileChange, type GedcomTreeName } from "@/lib/gedcom-import-input";
+import { plural } from "@/lib/plural";
 
 type Preview = Extract<Awaited<ReturnType<typeof previewGedcomAction>>, { ok: true }>;
+type Review = Preview & { treeName: string; glance: GedcomGlance };
+const fallbackName = "Árbol importado";
 
-export function TreeImport({ onBusyChange }: { onBusyChange?: (busy: boolean) => void } = {}) {
+function MessageList({ messages, total }: { messages: string[]; total: number }) {
+  return <ul className="mt-2 max-h-48 list-disc space-y-1 overflow-y-auto pl-5 [overflow-wrap:anywhere]">
+    {messages.map((message, index) => <li key={index}>{message}</li>)}
+    {total > messages.length && <li>Y {total - messages.length} más.</li>}
+  </ul>;
+}
+
+/** Older files are the most common stumble, so they get instructions instead of a parser error. */
+function BlockingErrors({ review }: { review: Review }) {
+  const { version } = review.glance;
+  return <div role="alert" className="rounded-xl bg-destructive-tint p-4 text-sm leading-relaxed">
+    {version && !version.startsWith("7") ? <>
+      <p className="font-semibold text-destructive">Este archivo usa GEDCOM {version} y Arbora lee la versión 7.0</p>
+      <p className="mt-1.5">Abre el árbol en el programa de donde viene, elige exportar otra vez y selecciona «GEDCOM 7.0» o «GEDCOM 7» como formato. Luego vuelve aquí con el archivo nuevo.</p>
+    </> : <>
+      <p className="font-semibold text-destructive">{review.errorCount === 1 ? "Hay un problema que impide importarlo" : `Hay ${review.errorCount} problemas que impiden importarlo`}</p>
+      <MessageList messages={review.errors} total={review.errorCount} />
+      <p className="mt-2">Corrígelo en el programa de origen y vuelve a exportar el archivo. No se guardó nada.</p>
+    </>}
+  </div>;
+}
+
+export function TreeImport({ focusRef, onBusyChange, onDirtyChange }: NewTreeFormProps) {
   const router = useRouter();
-  const [name, setName] = useState<GedcomTreeName>({ value: "", source: "suggested" });
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<Preview | null>(null);
-  const pending = useRef(false);
-  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState<GedcomTreeName>({ value: "", source: "suggested" });
+  const [review, setReview] = useState<Review | null>(null);
+  const [phase, setPhase] = useState<"idle" | "reading" | "saving">("idle");
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const latest = useRef(0);
+  const busy = phase !== "idle";
+  const ready = !!review?.token && !review.errors.length;
+  const nameError = !name.value.trim() ? "Ponle un nombre al árbol." : "";
 
-  const fileProblem = file ? gedcomFileProblem(file) : "";
-  const nameProblem = name.value.length > 200 ? "El nombre no puede superar los 200 caracteres." : "";
-  const reviewable = canReviewGedcom(name.value, file, busy);
+  useEffect(() => { onBusyChange(phase === "saving"); }, [phase, onBusyChange]);
+  useEffect(() => { onDirtyChange(!!file); }, [file, onDirtyChange]);
 
-  function setPending(value: boolean) {
-    pending.current = value;
-    setBusy(value);
-    onBusyChange?.(value);
-  }
-
-  function clearReview() {
-    setPreview(null);
-    setError("");
-    setSuccess("");
-  }
-
-  async function review() {
-    if (!file || !canReviewGedcom(name.value, file, pending.current)) return;
-    setPending(true);
-    clearReview();
+  async function choose(next: File | undefined) {
+    if (!next || phase === "saving") return;
+    const turn = ++latest.current;
+    const suggested = nameAfterGedcomFileChange(name, next.name);
+    const nextName = { ...suggested, value: suggested.value.trim().slice(0, 120) || fallbackName };
+    setFile(next); setName(nextName); setReview(null); setError("");
+    const problem = gedcomFileProblem(next);
+    if (problem) { setPhase("idle"); return setError(problem); }
+    setPhase("reading");
     try {
-      const response = await previewGedcomAction({ name: name.value.trim(), file });
-      if (!response.ok) setError(response.message);
-      else setPreview(response);
-    } catch { setError("No se pudo revisar el archivo. Puedes intentarlo de nuevo."); }
-    finally { setPending(false); }
+      const [result, content] = await Promise.all([previewGedcomAction({ name: nextName.value, file: next }), next.text()]);
+      if (turn !== latest.current) return;
+      if (result.ok) setReview({ ...result, treeName: nextName.value, glance: glanceAtGedcom(content) });
+      else setError(result.message);
+    } catch { if (turn === latest.current) setError("No se pudo revisar el archivo. Vuelve a elegirlo para intentarlo de nuevo."); }
+    finally { if (turn === latest.current) setPhase("idle"); }
   }
 
-  async function confirm() {
-    if (!file || !preview?.token || !canReviewGedcom(name.value, file, pending.current)) return;
-    // Consume the preview in the UI. Any retry requires a fresh review and a
-    // new explicit confirmation. The server still validates the signed token.
-    setPending(true);
-    setError("");
+  async function save() {
+    if (!file || !review?.token || nameError || busy) return;
+    const treeName = name.value.trim();
+    setPhase("saving"); setError("");
+    let sent = false;
     try {
-      const response = await confirmGedcomAction({ name: name.value.trim(), file, token: preview.token });
-      if (!response.ok) { setError(response.message); setPreview(null); }
-      else { setSuccess(`Importación completa: ${response.counts.people} personas y ${response.counts.relations} relaciones.`); setPreview(null); setFile(null); router.push(`/dashboard/trees/${response.treeId}?imported=${response.counts.people}&relations=${response.counts.relations}&events=${response.counts.events}`); }
+      let { token } = review;
+      // The review is signed together with the name, so a renamed tree needs a new one.
+      if (treeName !== review.treeName) {
+        const again = await previewGedcomAction({ name: treeName, file });
+        if (!again.ok || !again.token) { setPhase("idle"); return setError(again.ok ? "El archivo ya no se puede importar. Vuelve a elegirlo." : again.message); }
+        token = again.token;
+        setReview({ ...review, token, treeName });
+      }
+      sent = true;
+      const result = await confirmGedcomAction({ name: treeName, file, token });
+      if (!result.ok) { setPhase("idle"); return setError(result.message); }
+      toast(`Importaste «${treeName}» con ${plural(result.counts.people, "persona", "personas")}.`);
+      router.push(`/dashboard/trees/${result.treeId}`);
     } catch {
-      setError("No se pudo verificar si se creó el árbol. Comprueba Mis árboles antes de volver a confirmar. Puedes volver a revisar el archivo.");
-      setPreview(null);
+      setPhase("idle");
+      setError(sent ? "Se perdió la conexión y no sabemos si el árbol llegó a crearse. Mira en Mis árboles antes de volver a importarlo." : "No se pudo conectar con el servidor. Inténtalo de nuevo.");
     }
-    finally { setPending(false); }
   }
 
-  return <section aria-label="Importar GEDCOM" className="soft-panel space-y-4 p-5 sm:p-6">
-    <div><p className="eyebrow mb-2">Mis árboles</p><h2 className="font-heading text-xl font-semibold text-[#193d2b]">Importar GEDCOM</h2></div>
-    <p className="text-sm leading-6 text-[#607266]">Crea un árbol nuevo a partir de un archivo GEDCOM 7.0. Revisa la vista previa antes de confirmar. Máximo 5 MB y 5 000 personas.</p>
-    <label className="block text-sm font-medium" htmlFor="gedcom-tree-name">Nombre del nuevo árbol</label>
-    <input id="gedcom-tree-name" type="text" maxLength={200} value={name.value} disabled={busy} aria-invalid={!!nameProblem} aria-describedby={nameProblem ? "gedcom-name-problem" : undefined} onChange={(event) => {
-      if (pending.current) return;
-      setName({ value: event.target.value, source: "manual" });
-      clearReview();
-    }} className="w-full rounded-lg border border-[#dce7d9] px-3 py-2 text-sm" />
-    {nameProblem && <p id="gedcom-name-problem" role="alert" className="text-sm text-red-700">{nameProblem}</p>}
-    <label className="block text-sm font-medium" htmlFor="gedcom-file">Archivo .ged (UTF-8)</label>
-    <input id="gedcom-file" type="file" accept=".ged" disabled={busy} aria-invalid={!!fileProblem} aria-describedby={fileProblem ? "gedcom-file-problem" : undefined} className="block max-w-full text-sm" onChange={(event) => {
-      if (pending.current) return;
-      const next = event.target.files?.[0] ?? null;
-      setFile(next);
-      setName((current) => nameAfterGedcomFileChange(current, next?.name ?? null));
-      clearReview();
-    }} />
-    {fileProblem && <p id="gedcom-file-problem" role="alert" className="text-sm text-red-700">{fileProblem}</p>}
-    <button type="button" disabled={!reviewable} onClick={() => void review()} className="rounded-lg bg-[#356747] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? "Procesando…" : "Revisar archivo"}</button>
-    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    {success && <p role="status" className="text-sm text-[#356747]">{success}</p>}
-    {preview && <div className="space-y-3 rounded-lg border border-[#dce7d9] p-4" aria-label="Vista previa de importación">
-      <h3 className="font-heading text-lg font-semibold">Vista previa</h3>
-      <p className="text-sm">{preview.counts.people} personas · {preview.counts.relations} relaciones familiares y de pareja · {preview.counts.events} acontecimientos</p>
-      {preview.warnings.length > 0 && <div className="text-sm text-amber-800"><h4 className="font-semibold">Advertencias ({preview.warnings.length})</h4><ul className="list-disc pl-5">{preview.warnings.slice(0, 30).map((warning, i) => <li key={i}>{warning}</li>)}</ul>{preview.warnings.length > 30 && <p>Se muestran las primeras 30 advertencias.</p>}</div>}
-      {preview.errors.length > 0 && <div role="alert" className="text-sm text-red-700"><h4 className="font-semibold">Errores que impiden la importación ({preview.errors.length})</h4><ul className="list-disc pl-5">{preview.errors.slice(0, 30).map((message, i) => <li key={i}>{message}</li>)}</ul></div>}
-      {preview.token && !preview.errors.length && <div className="flex flex-wrap items-center gap-3"><button type="button" disabled={busy} onClick={() => void confirm()} className="rounded-lg bg-[#356747] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? "Importando…" : "Confirmar importación"}</button><button type="button" disabled={busy} onClick={() => setPreview(null)} className="rounded-lg border px-4 py-2 text-sm">Cancelar</button></div>}
-    </div>}
-  </section>;
+  function drop(event: DragEvent) {
+    event.preventDefault(); setDragging(false);
+    void choose(event.dataTransfer.files[0]);
+  }
+
+  return <form noValidate onSubmit={(event) => { event.preventDefault(); void save(); }} className="space-y-5">
+    <div onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={drop}>
+      <input ref={(node) => { focusRef.current = node; }} id="gedcom-file" type="file" accept=".ged" className="peer sr-only" disabled={phase === "saving"}
+        aria-describedby="gedcom-help" onChange={(event) => { void choose(event.target.files?.[0]); event.target.value = ""; }} />
+      <label htmlFor="gedcom-file" className={cn("flex cursor-pointer rounded-2xl border border-dashed border-border-strong transition-colors hover:bg-muted peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring peer-disabled:pointer-events-none peer-disabled:opacity-60",
+        dragging && "border-primary bg-tint", file ? "items-center gap-3 px-4 py-3" : "flex-col items-center gap-1 px-4 py-9 text-center")}>
+        {file ? <>
+          <FileText aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{file.name}</span>
+          <span className="text-sm font-medium text-primary underline decoration-primary/35 underline-offset-4">Cambiar</span>
+        </> : <>
+          <FileUp aria-hidden="true" className="mb-2 size-6 text-primary" />
+          <span className="font-medium">Elige tu archivo .ged</span>
+          <span className="text-sm text-muted-foreground pointer-coarse:hidden">o arrástralo hasta aquí</span>
+        </>}
+      </label>
+    </div>
+    <p id="gedcom-help" className={file ? "sr-only" : "text-sm text-muted-foreground"}>GEDCOM 7.0, hasta 5 MB y 5.000 personas.</p>
+
+    <div aria-live="polite" className="empty:hidden">
+      {phase === "reading" && <p className="animate-pulse text-sm text-muted-foreground">Revisando el archivo…</p>}
+      {review && ready && <div>
+        <p className="font-heading text-2xl leading-snug font-medium tracking-tight">{plural(review.counts.people, "persona", "personas")}</p>
+        <p className="text-sm text-muted-foreground">{[
+          review.counts.relations && plural(review.counts.relations, "vínculo familiar", "vínculos familiares"), review.counts.events && plural(review.counts.events, "momento", "momentos"),
+        ].filter(Boolean).join(" y ") || "Sin vínculos ni momentos"}</p>
+        {review.glance.names.length > 0 && <p className="mt-2 text-sm [overflow-wrap:anywhere]">{review.glance.names.join(", ")}{review.counts.people > review.glance.names.length && ` y ${plural(review.counts.people - review.glance.names.length, "persona", "personas")} más`}.</p>}
+      </div>}
+    </div>
+    {review && review.errors.length > 0 && <BlockingErrors review={review} />}
+    {review && ready && review.warnings.length > 0 && <details className="rounded-xl bg-muted px-4 py-3 text-sm">
+      <summary className="font-medium">{plural(review.warningCount, "aviso", "avisos")}: algunos datos se omiten o cambian</summary>
+      <MessageList messages={review.warnings} total={review.warningCount} />
+    </details>}
+    {ready && <Field label="Nombre del árbol" error={nameError}>{(field) =>
+      <Input {...field} value={name.value} maxLength={120} autoComplete="off" disabled={busy} onChange={(event) => setName({ value: event.target.value, source: "manual" })} />}</Field>}
+    <FormError>{error}</FormError>
+    {ready && <Button type="submit" size="lg" className="w-full" disabled={busy || !!nameError}>{phase === "saving" ? "Importando…" : `Importar ${plural(review.counts.people, "persona", "personas")}`}</Button>}
+  </form>;
 }

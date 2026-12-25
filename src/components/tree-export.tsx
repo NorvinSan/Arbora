@@ -1,9 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { Download } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { FormError } from "@/components/ui/field";
+import { toast } from "@/components/ui/toast";
 
-export function TreeExport({ treeId, personCount }: { treeId: string; personCount: number }) {
-  const [confirming, setConfirming] = useState(false);
+/** Downloads the tree as GEDCOM. The page around it explains what the file contains. */
+export function TreeExport({ treeId }: { treeId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -12,37 +16,22 @@ export function TreeExport({ treeId, personCount }: { treeId: string; personCoun
     try {
       const response = await fetch(`/api/trees/${treeId}/export`, { method: "POST", cache: "no-store" });
       if (!response.ok) {
-        const result = await response.json();
-        throw new Error(result.message ?? "No se pudo exportar el árbol.");
+        const { message } = await response.json().catch(() => ({ message: "" })) as { message?: string };
+        return setError(message || "No se pudo exportar el árbol. Inténtalo de nuevo.");
       }
-      const file = await response.blob();
       const name = response.headers.get("Content-Disposition")?.match(/filename="([a-z0-9-]+\.ged)"/)?.[1] ?? "arbol.ged";
-      const url = URL.createObjectURL(file);
-      const anchor = document.createElement("a");
-      anchor.href = url; anchor.download = name;
+      const url = URL.createObjectURL(await response.blob());
+      const anchor = Object.assign(document.createElement("a"), { href: url, download: name });
       document.body.append(anchor);
       anchor.click(); anchor.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      setConfirming(false);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo exportar el árbol.");
-    } finally { setBusy(false); }
+      toast(`Descargaste ${name}.`);
+    } catch { setError("No se pudo conectar con el servidor. Inténtalo de nuevo."); }
+    finally { setBusy(false); }
   }
 
-  return <section aria-label="Configuración del árbol" className="soft-panel space-y-4 p-5 sm:p-6">
-    <div><p className="eyebrow mb-2">Configuración del árbol</p><h2 className="font-heading text-xl font-semibold text-[#193d2b]">Exportar árbol</h2></div>
-    <p className="text-sm leading-6 text-[#607266]">Descarga un archivo GEDCOM 7.0 con {personCount} {personCount === 1 ? "persona" : "personas"}, parentescos y acontecimientos. La exportación no modifica el árbol.</p>
-    <button type="button" onClick={() => { setConfirming(true); setError(""); }} className="rounded-lg bg-[#356747] px-4 py-2 text-sm font-semibold text-white">Exportar árbol</button>
-    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    {confirming && <div role="dialog" aria-modal="true" aria-labelledby="export-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-lg space-y-4 rounded-xl bg-white p-6 shadow-xl">
-        <h3 id="export-title" className="font-heading text-xl font-semibold">Confirmar exportación</h3>
-        <p className="text-sm leading-6">Vas a descargar información privada de {personCount} {personCount === 1 ? "persona" : "personas"}. El archivo contiene datos personales: guárdalo y compártelo con cuidado.</p>
-        <p className="text-sm leading-6 text-[#607266]">GEDCOM conserva personas, fechas conocidas, parentescos, parejas y acontecimientos. No incluye fotografías, documentos ni historias completas; algunos estados propios de Arbora se anotan como notas y puede variar su interpretación en otras aplicaciones. El archivo indica sus limitaciones.</p>
-        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-        <div className="flex flex-wrap gap-3"><button type="button" disabled={busy} onClick={() => void download()} className="rounded-lg bg-[#356747] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? "Preparando archivo…" : "Descargar .ged"}</button>
-          <button type="button" disabled={busy} onClick={() => setConfirming(false)} className="rounded-lg border px-4 py-2 text-sm">Cancelar</button></div>
-      </div>
-    </div>}
-  </section>;
+  return <div className="space-y-3">
+    <Button type="button" variant="outline" disabled={busy} onClick={() => void download()}><Download aria-hidden="true" /> {busy ? "Preparando el archivo…" : "Descargar .ged"}</Button>
+    <FormError>{error}</FormError>
+  </div>;
 }

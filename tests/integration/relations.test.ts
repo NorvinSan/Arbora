@@ -10,7 +10,7 @@ test("parentescos de tres generaciones, ciclos, aislamiento y roles con PostgreS
   const url = process.env.DATABASE_URL;
   assert.ok(url, "Configura .env.local para las pruebas de integración.");
   assert.ok(["localhost", "127.0.0.1"].includes(new URL(url).hostname), "Solo se usa PostgreSQL local.");
-  const { createParentChild, deleteParentChild } = await import("../../src/lib/parent-child");
+  const { createParentChild, deleteParentChild, updateParentChild } = await import("../../src/lib/parent-child");
   const pool = new Pool({ connectionString: url });
   const [owner, editor, viewer, outsider] = Array.from({ length: 4 }, () => randomUUID());
   const [treeId, otherTreeId] = [randomUUID(), randomUUID()];
@@ -51,6 +51,13 @@ test("parentescos de tres generaciones, ciclos, aislamiento y roles con PostgreS
     assert.equal((await deleteParentChild(viewer, relation(parent, child))).ok, false);
     assert.equal((await deleteParentChild(outsider, relation(parent, child))).ok, false);
 
+    assert.deepEqual(await updateParentChild(editor, relation(parent, child, "biological")), { ok: true });
+    assert.equal((await updateParentChild(viewer, relation(parent, child, "other"))).ok, false);
+    assert.equal((await updateParentChild(outsider, relation(parent, child, "other"))).ok, false);
+    assert.equal((await updateParentChild(owner, relation(child, parent, "other"))).ok, false, "El sentido del vínculo importa.");
+    assert.equal((await updateParentChild(owner, { ...relation(parent, child, "other"), treeId: otherTreeId })).ok, false);
+    assert.deepEqual((await pool.query("select parent_id, relation_type from parent_child where tree_id = $1 and child_id = $2", [treeId, child])).rows, [{ parent_id: parent, relation_type: "biological" }]);
+
     // Competing requests must not each pass a cycle check against stale data.
     const simultaneous = await Promise.all([
       createParentChild(owner, relation(concurrentA, concurrentB, "other")),
@@ -59,9 +66,11 @@ test("parentescos de tres generaciones, ciclos, aislamiento y roles con PostgreS
     assert.equal(simultaneous.filter((result) => result.ok).length, 1);
     assert.equal(simultaneous.filter((result) => !result.ok).length, 1);
 
-    assert.deepEqual(await deleteParentChild(editor, relation(parent, child)), { ok: true });
+    await pool.query("update parent_child set notes = 'Según la partida' where tree_id = $1 and child_id = $2", [treeId, child]);
+    assert.deepEqual(await deleteParentChild(editor, relation(parent, child)), { ok: true, notes: "Según la partida" });
     assert.equal((await deleteParentChild(owner, relation(parent, child))).ok, false);
-    assert.deepEqual(await createParentChild(owner, relation(parent, child, "other")), { ok: true });
+    assert.deepEqual(await createParentChild(owner, { ...relation(parent, child, "other"), notes: "Según la partida" }), { ok: true });
+    assert.equal((await pool.query("select notes from parent_child where tree_id = $1 and child_id = $2", [treeId, child])).rows[0].notes, "Según la partida", "Deshacer devuelve también las notas.");
   } finally {
     await pool.query("delete from family_tree where id in ($1, $2)", [treeId, otherTreeId]);
     await pool.query('delete from "user" where id = any($1::text[])', [[owner, editor, viewer, outsider]]);

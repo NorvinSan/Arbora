@@ -1,31 +1,66 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ArrowUpRight } from "lucide-react";
-import { StoryForm } from "@/components/story-form";
-import { getAccessibleStories } from "@/lib/family-stories";
-import { requireSession } from "@/lib/session";
-import { getAccessiblePeople, getAccessibleTree } from "@/lib/trees";
+import { ArrowLeft, ArrowRight, Pencil } from "lucide-react";
+import { BackLink } from "@/components/page-parts";
+import { StoryDelete } from "@/components/story-delete";
+import { StoryPeople } from "@/components/story-people";
+import { Button } from "@/components/ui/button";
+import { getAccessibleStory, getStoryNeighbors } from "@/lib/family-stories";
+import { requireTree } from "@/lib/tree-access";
+import { isUuid } from "@/lib/uuid";
 
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+type Props = { params: Promise<{ treeId: string; storyId: string }> };
 
-export default async function StoryPage({ params }: { params: Promise<{ treeId: string; storyId: string }> }) {
-  const { user } = await requireSession();
+async function load({ params }: Props) {
   const { treeId, storyId } = await params;
-  if (!uuid.test(treeId) || !uuid.test(storyId)) notFound();
-  const tree = await getAccessibleTree(user.id, treeId);
-  if (!tree) notFound();
-  const [stories, people] = await Promise.all([getAccessibleStories(user.id, treeId, { storyId }), getAccessiblePeople(user.id, treeId)]);
-  const story = stories?.[0];
+  const access = await requireTree(treeId);
+  const story = isUuid(storyId) ? await getAccessibleStory(access.user.id, treeId, storyId) : null;
   if (!story) notFound();
-  const canEdit = tree.ownerId === user.id || tree.collaboratorRole === "editor";
-  return <article className="max-w-4xl space-y-8">
-    <Link href={`/dashboard/trees/${treeId}/stories`} className="text-link inline-flex items-center gap-2 text-sm"><ArrowLeft className="size-4" /> Historias familiares</Link>
-    <header className="border-b border-[#dce7d9] pb-7"><p className="eyebrow mb-2">Historia familiar</p><h1 className="page-title">{story.title}</h1><p className="mt-3 text-sm text-[#718274]">Creado el {story.createdAt.toLocaleDateString("es-ES", { dateStyle: "long" })}</p></header>
-    <div className="soft-panel whitespace-pre-wrap p-6 leading-8 text-[#284c34]">{story.body}</div>
-    <section aria-label="Participantes" className="space-y-4"><h2 className="section-title">Familiares asociados</h2>
-      {story.participants.length === 0 ? <p className="soft-panel border-dashed p-5 text-sm text-[#718274]">Este relato es general y no está asociado a ninguna persona.</p> :
-        <ul className="flex flex-wrap gap-3">{story.participants.map((person) => <li key={person.id}><Link className="text-link soft-panel inline-flex items-center gap-2 px-4 py-3 text-sm" href={`/dashboard/trees/${treeId}/people/${person.id}`}>{person.displayName}<ArrowUpRight className="size-4" /></Link></li>)}</ul>}
-    </section>
-    {canEdit && <section aria-label="Editar relato" className="soft-panel space-y-5 p-5 sm:p-6"><h2 className="section-title">Editar relato y participantes</h2><StoryForm treeId={treeId} people={people} story={story} /></section>}
-  </article>;
+  return { ...access, story };
+}
+
+export async function generateMetadata(props: Props): Promise<Metadata> {
+  return { title: (await load(props)).story.title };
+}
+
+const longDate = (date: Date) => date.toLocaleDateString("es-ES", { dateStyle: "long" });
+
+export default async function StoryPage(props: Props) {
+  const { user, tree, canEdit, story } = await load(props);
+  const { previous, next } = await getStoryNeighbors(tree.id, story.id);
+  const base = `/dashboard/trees/${tree.id}/stories`;
+  const written = longDate(story.createdAt), edited = longDate(story.updatedAt);
+  const crowd = story.participants.length > 6; // A whole wedding goes after the text, not in its way.
+
+  return <div className="page-shell py-4 sm:py-8">
+    <div className="flex items-center justify-between gap-4">
+      <BackLink href={base}>Historias</BackLink>
+      {canEdit && <div className="flex items-center gap-1">
+        <StoryDelete userId={user.id} treeId={tree.id} story={{ id: story.id, title: story.title }} />
+        <Button asChild variant="outline"><Link href={`${base}/${story.id}/edit`}><Pencil aria-hidden="true" />Editar</Link></Button>
+      </div>}
+    </div>
+    <article className="mx-auto mt-8 max-w-[40rem] sm:mt-14">
+      <header>
+        <h1 className="page-title [overflow-wrap:anywhere]">{story.title}</h1>
+        <p className="mt-4 text-sm text-muted-foreground"><time dateTime={story.createdAt.toISOString()} className="text-copper">{written}</time>{edited !== written && ` · Editada el ${edited}`}</p>
+        {!crowd && <div className="mt-6 empty:hidden"><StoryPeople treeId={tree.id} people={story.participants} /></div>}
+      </header>
+      <div className="mt-9 space-y-6 font-heading text-[1.1875rem] leading-[1.75] [overflow-wrap:anywhere] sm:mt-12 sm:text-xl sm:leading-[1.75]">
+        {story.body.split(/\n\s*\n/).map((paragraph, index) => <p key={index} className="whitespace-pre-wrap">{paragraph}</p>)}
+      </div>
+      {crowd && <div className="mt-10"><StoryPeople treeId={tree.id} people={story.participants} /></div>}
+    </article>
+    {(previous || next) && <nav aria-label="Más historias" className="mx-auto mt-16 grid max-w-[40rem] gap-x-8 border-t sm:mt-24 sm:grid-cols-2">
+      {previous && <Link href={`${base}/${previous.id}`} className="group rounded-lg py-5">
+        <span className="flex items-center gap-2 text-sm text-muted-foreground"><ArrowLeft aria-hidden="true" className="size-4 transition-transform group-hover:-translate-x-1" />Historia anterior</span>
+        <span className="mt-1 line-clamp-2 font-heading text-xl leading-snug font-medium [overflow-wrap:anywhere] transition-colors group-hover:text-primary">{previous.title}</span>
+      </Link>}
+      {next && <Link href={`${base}/${next.id}`} className="group rounded-lg py-5 max-sm:border-t max-sm:first:border-t-0 sm:col-start-2 sm:text-right">
+        <span className="flex items-center gap-2 text-sm text-muted-foreground sm:justify-end">Historia siguiente<ArrowRight aria-hidden="true" className="size-4 transition-transform group-hover:translate-x-1" /></span>
+        <span className="mt-1 line-clamp-2 font-heading text-xl leading-snug font-medium [overflow-wrap:anywhere] transition-colors group-hover:text-primary">{next.title}</span>
+      </Link>}
+    </nav>}
+  </div>;
 }

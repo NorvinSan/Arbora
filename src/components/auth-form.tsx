@@ -3,107 +3,69 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
-import type { z } from "zod";
-import { authClient } from "@/lib/auth-client";
-import { authErrorMessage } from "@/lib/auth-errors";
-import { loginSchema, registerSchema } from "@/lib/form-schemas";
+import { PasswordInput } from "@/components/password-input";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FormError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { useActionForm } from "@/hooks/use-action-form";
+import { authClient } from "@/lib/auth-client";
+import { authResult } from "@/lib/auth-errors";
+import { loginSchema, registerSchema } from "@/lib/form-schemas";
+import { withNext } from "@/lib/safe-next";
 
-function FormShell({ registering, children }: { registering: boolean; children: ReactNode }) {
-  return (
-    <Card className="w-full max-w-md border-[#dce7d9] shadow-[0_18px_50px_rgba(30,68,43,0.07)] sm:gap-7 sm:p-2">
-      <CardHeader className="space-y-2">
-        <p className="eyebrow">{registering ? "Comienza tu historia" : "Bienvenido de nuevo"}</p>
-        <CardTitle className="font-heading text-3xl sm:text-4xl">{registering ? "Crea tu cuenta" : "Inicia sesión"}</CardTitle>
-        <CardDescription className="leading-6">{registering ? "Guarda y explora tu historia familiar en un espacio privado." : "Retoma la historia donde la dejaste."}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {children}
-        <p className="mt-7 border-t border-[#e6ece2] pt-6 text-center text-sm text-[#607266]">
-          {registering ? "¿Ya tienes cuenta? " : "¿Aún no tienes cuenta? "}
-          <Link className="text-link" href={registering ? "/login" : "/register"}>
-            {registering ? "Inicia sesión" : "Regístrate"}
-          </Link>
-        </p>
-      </CardContent>
-    </Card>
-  );
-}
-
-function FieldError({ message }: { message?: string }) {
-  return message ? <p role="alert" className="form-error">{message}</p> : null;
-}
-
-function RegisterForm() {
+/** The button stays busy until the next page replaces this one, so nobody submits twice. */
+function useEnter(next: string) {
   const router = useRouter();
-  const [serverError, setServerError] = useState("");
-  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<z.input<typeof registerSchema>, unknown, z.output<typeof registerSchema>>({
-    resolver: zodResolver(registerSchema),
+  const [entering, setEntering] = useState(false);
+  return { entering, enter: () => { setEntering(true); router.replace(next); router.refresh(); } };
+}
+
+function AuthPage({ title, description, children, other }: { title: string; description: string; children: ReactNode; other: ReactNode }) {
+  return <div className="w-full max-w-sm">
+    <h1 className="page-title">{title}</h1>
+    <p className="mt-3 text-muted-foreground">{description}</p>
+    {children}
+    <p className="mt-8 text-sm text-muted-foreground">{other}</p>
+  </div>;
+}
+
+export function RegisterForm({ next }: { next: string }) {
+  const { entering, enter } = useEnter(next);
+  const { form, submit, error, errors, pending } = useActionForm({
+    schema: registerSchema,
     defaultValues: { name: "", email: "", password: "" },
+    action: (values) => authResult(authClient.signUp.email(values), "register"),
+    onSuccess: enter,
   });
-
-  const submit = handleSubmit(async (values) => {
-    setServerError("");
-    try {
-      const { error } = await authClient.signUp.email(values);
-      if (error) return setServerError(authErrorMessage({ code: error.code, status: error.status }, "register"));
-      router.replace("/dashboard");
-      router.refresh();
-    } catch {
-      setServerError("No se pudo conectar con el servidor. Inténtalo de nuevo.");
-    }
-  });
-
-  return (
-    <FormShell registering>
-      <form noValidate onSubmit={submit} className="space-y-5">
-        <div className="space-y-2"><Label htmlFor="name">Nombre</Label><Input id="name" autoComplete="name" aria-invalid={!!errors.name} disabled={isSubmitting} {...register("name")} /><FieldError message={errors.name?.message} /></div>
-        <div className="space-y-2"><Label htmlFor="email">Correo electrónico</Label><Input id="email" type="email" autoComplete="email" aria-invalid={!!errors.email} disabled={isSubmitting} {...register("email")} /><FieldError message={errors.email?.message} /></div>
-        <div className="space-y-2"><Label htmlFor="password">Contraseña</Label><Input id="password" type="password" autoComplete="new-password" aria-invalid={!!errors.password} disabled={isSubmitting} {...register("password")} /><p className="text-xs text-slate-500">Entre 8 y 128 caracteres.</p><FieldError message={errors.password?.message} /></div>
-        <FieldError message={serverError} />
-        <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>{isSubmitting ? "Procesando…" : "Crear cuenta"}</Button>
-      </form>
-    </FormShell>
-  );
+  const busy = pending || entering;
+  return <AuthPage title="Crea tu cuenta" description="Es tuya, y tus árboles son privados."
+    other={<>¿Ya tienes cuenta? <Link className="text-link" href={withNext("/login", next)}>Inicia sesión</Link></>}>
+    <form noValidate onSubmit={submit} className="mt-8 space-y-5">
+      <Field label="Nombre" error={errors.name?.message}>{(field) => <Input {...field} autoComplete="name" {...form.register("name")} />}</Field>
+      <Field label="Correo electrónico" error={errors.email?.message}>{(field) => <Input {...field} type="email" autoComplete="email" {...form.register("email")} />}</Field>
+      <Field label="Contraseña" hint={errors.password ? undefined : "Al menos 8 caracteres."} error={errors.password?.message}>{(field) => <PasswordInput {...field} autoComplete="new-password" {...form.register("password")} />}</Field>
+      <FormError>{error}</FormError>
+      <Button type="submit" size="lg" className="w-full" disabled={busy}>{busy ? "Creando tu cuenta…" : "Crear cuenta"}</Button>
+    </form>
+  </AuthPage>;
 }
 
-function LoginForm() {
-  const router = useRouter();
-  const [serverError, setServerError] = useState("");
-  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<z.input<typeof loginSchema>, unknown, z.output<typeof loginSchema>>({
-    resolver: zodResolver(loginSchema),
+export function LoginForm({ next }: { next: string }) {
+  const { entering, enter } = useEnter(next);
+  const { form, submit, error, errors, pending } = useActionForm({
+    schema: loginSchema,
     defaultValues: { email: "", password: "" },
+    action: (values) => authResult(authClient.signIn.email(values), "login"),
+    onSuccess: enter,
   });
-
-  const submit = handleSubmit(async (values) => {
-    setServerError("");
-    try {
-      const { error } = await authClient.signIn.email(values);
-      if (error) return setServerError(authErrorMessage({ code: error.code, status: error.status }, "login"));
-      router.replace("/dashboard");
-      router.refresh();
-    } catch {
-      setServerError("No se pudo conectar con el servidor. Inténtalo de nuevo.");
-    }
-  });
-
-  return (
-    <FormShell registering={false}>
-      <form noValidate onSubmit={submit} className="space-y-5">
-        <div className="space-y-2"><Label htmlFor="email">Correo electrónico</Label><Input id="email" type="email" autoComplete="email" aria-invalid={!!errors.email} disabled={isSubmitting} {...register("email")} /><FieldError message={errors.email?.message} /></div>
-        <div className="space-y-2"><Label htmlFor="password">Contraseña</Label><Input id="password" type="password" autoComplete="current-password" aria-invalid={!!errors.password} disabled={isSubmitting} {...register("password")} /><FieldError message={errors.password?.message} /></div>
-        <FieldError message={serverError} />
-        <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>{isSubmitting ? "Procesando…" : "Entrar"}</Button>
-      </form>
-    </FormShell>
-  );
-}
-
-export function AuthForm({ mode }: { mode: "register" | "login" }) {
-  return mode === "register" ? <RegisterForm /> : <LoginForm />;
+  const busy = pending || entering;
+  return <AuthPage title="Inicia sesión" description={next === "/dashboard" ? "Tu familia te espera donde la dejaste." : "Entra y te llevamos a la página que buscabas."}
+    other={<>¿Aún no tienes cuenta? <Link className="text-link" href={withNext("/register", next)}>Regístrate</Link></>}>
+    <form noValidate onSubmit={submit} className="mt-8 space-y-5">
+      <Field label="Correo electrónico" error={errors.email?.message}>{(field) => <Input {...field} type="email" autoComplete="username" {...form.register("email")} />}</Field>
+      <Field label="Contraseña" error={errors.password?.message}>{(field) => <PasswordInput {...field} autoComplete="current-password" {...form.register("password")} />}</Field>
+      <FormError>{error}</FormError>
+      <Button type="submit" size="lg" className="w-full" disabled={busy}>{busy ? "Entrando…" : "Entrar"}</Button>
+    </form>
+  </AuthPage>;
 }

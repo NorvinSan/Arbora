@@ -1,11 +1,11 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { media, person, personMedia } from "@/db/app-schema";
-import { mediaStorage } from "@/lib/media-storage";
-import { documentMetadataSchema, validateDocument, validatePhoto } from "@/lib/media-validation";
+import { discardFiles, mediaStorage } from "@/lib/media-storage";
+import { documentMetadataSchema, validateDocument, validatePhoto, type photoMetadataSchema } from "@/lib/media-validation";
 import type { z } from "zod";
 import { withWritableTree } from "@/lib/tree-write";
 
@@ -20,7 +20,7 @@ async function getPersonMedia(treeId: string, personId: string, kind: "photo" | 
   if (!photos.length) return [];
   const links = await db.select({ mediaId: personMedia.mediaId, id: person.id, displayName: person.displayName })
     .from(personMedia).innerJoin(person, and(eq(person.treeId, personMedia.treeId), eq(person.id, personMedia.personId)))
-    .where(and(eq(personMedia.treeId, treeId), inArray(personMedia.mediaId, photos.map((photo) => photo.id))));
+    .where(and(eq(personMedia.treeId, treeId), inArray(personMedia.mediaId, photos.map((photo) => photo.id)))).orderBy(person.displayName);
   return photos.map((photo) => ({ ...photo, people: links.filter((link) => link.mediaId === photo.id).map(({ id, displayName }) => ({ id, displayName })) }));
 }
 export const getPersonPhotos = (treeId: string, personId: string) => getPersonMedia(treeId, personId, "photo");
@@ -93,22 +93,31 @@ export async function uploadDocument(userId: string, treeId: string, file: File,
   return uploadMedia(userId, treeId, file, parsed.data.personIds, "document", parsed.data.description, parsed.data);
 }
 
+async function updateMedia(userId: string, treeId: string, mediaId: string, kind: "photo" | "document", personIds: string[],
+  values: Partial<typeof media.$inferInsert>) {
+  return withWritableTree<{ ok: true }>(userId, treeId, async (tx) => {
+    const matches = await tx.select({ id: person.id }).from(person)
+      .where(and(eq(person.treeId, treeId), inArray(person.id, personIds)));
+    if (matches.length !== personIds.length) return { ok: false, message: "Algún familiar no pertenece a este árbol." } as const;
+    const [updated] = await tx.update(media).set(values)
+      .where(and(eq(media.id, mediaId), eq(media.treeId, treeId), eq(media.kind, kind))).returning({ id: media.id });
+    if (!updated) return { ok: false, message: kind === "photo" ? "Esa foto ya no existe." : "Ese documento ya no existe." } as const;
+    await tx.delete(personMedia).where(and(eq(personMedia.treeId, treeId), eq(personMedia.mediaId, mediaId), notInArray(personMedia.personId, personIds)));
+    await tx.insert(personMedia).values(personIds.map((personId) => ({ treeId, personId, mediaId }))).onConflictDoNothing();
+    return { ok: true } as const;
+  });
+}
+
 export async function updateDocument(userId: string, treeId: string, mediaId: string, input: DocumentMetadata) {
   const parsed = documentMetadataSchema.safeParse({ ...input, treeId, mediaId });
   if (!parsed.success) return { ok: false, message: parsed.error.issues[0].message } as const;
-  return withWritableTree<{ ok: true }>(userId, treeId, async (tx) => {
-    const matches = await tx.select({ id: person.id }).from(person)
-      .where(and(eq(person.treeId, treeId), inArray(person.id, parsed.data.personIds)));
-    if (matches.length !== parsed.data.personIds.length) return { ok: false, message: "Algún familiar no pertenece a este árbol." } as const;
-    const [updated] = await tx.update(media).set({ title: parsed.data.title, description: parsed.data.description || null,
-      documentType: parsed.data.documentType, historicalDate: parsed.data.historicalDate || null })
-      .where(and(eq(media.id, mediaId), eq(media.treeId, treeId), eq(media.kind, "document"))).returning({ id: media.id });
-    if (!updated) return { ok: false, message: "No existe ese documento." } as const;
-    await tx.delete(personMedia).where(and(eq(personMedia.treeId, treeId), eq(personMedia.mediaId, mediaId),
-      sql`${personMedia.personId} not in (${sql.join(parsed.data.personIds.map((id) => sql`${id}`), sql`, `)})`));
-    await tx.insert(personMedia).values(parsed.data.personIds.map((personId) => ({ treeId, personId, mediaId }))).onConflictDoNothing();
-    return { ok: true } as const;
-  });
+  const { title, description, documentType, historicalDate, personIds } = parsed.data;
+  return updateMedia(userId, treeId, mediaId, "document", personIds,
+    { title, description: description || null, documentType, historicalDate: historicalDate || null });
+}
+
+export async function updatePhoto(userId: string, { treeId, mediaId, description, personIds }: z.output<typeof photoMetadataSchema>) {
+  return updateMedia(userId, treeId, mediaId, "photo", personIds, { description: description || null });
 }
 
 export async function setProfilePhoto(userId: string, treeId: string, mediaId: string, personId: string) {
@@ -143,8 +152,9 @@ async function removeMediaAssociation(userId: string, treeId: string, mediaId: s
     if (!remaining) await tx.delete(media).where(and(eq(media.treeId, treeId), eq(media.id, mediaId)));
     return { ok: true, storageKey: remaining ? undefined : item.storageKey } as const;
   });
-  if (result.ok && result.storageKey) await mediaStorage.remove(result.storageKey);
-  return result;
+  if (!result.ok) return result;
+  if (result.storageKey) await discardFiles([result.storageKey]);
+  return { ok: true, deleted: !!result.storageKey } as const;
 }
 
 export async function deletePhoto(userId: string, treeId: string, mediaId: string) {
@@ -159,6 +169,6 @@ async function deleteMedia(userId: string, treeId: string, mediaId: string, kind
     if (!deleted) return { ok: false, message: "No existe ese archivo." } as const;
     return { ok: true, storageKey: deleted.storageKey } as const;
   });
-  if (result.ok) await mediaStorage.remove(result.storageKey);
+  if (result.ok) await discardFiles([result.storageKey]);
   return result;
 }

@@ -1,17 +1,18 @@
 import "server-only";
 
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { cache } from "react";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { familyStory, familyTree, person, storyPerson, treeCollaborator } from "@/db/app-schema";
+import { portraitAndYears } from "@/lib/person-fields";
 import { withWritableTree } from "@/lib/tree-write";
 import type { z } from "zod";
-import type { storySchema, updateStorySchema, deleteStorySchema, storyParticipantSchema } from "@/lib/story-form-schemas";
+import type { storySchema, updateStorySchema, deleteStorySchema } from "@/lib/story-form-schemas";
 import type { ActionResult } from "@/lib/action-result";
 
 type Create = z.output<typeof storySchema>;
 type Update = z.output<typeof updateStorySchema>;
 type Delete = z.output<typeof deleteStorySchema>;
-type Participant = z.output<typeof storyParticipantSchema>;
 
 async function participantsBelongToTree(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], treeId: string, ids: string[]) {
   if (!ids.length) return true;
@@ -20,26 +21,26 @@ async function participantsBelongToTree(tx: Parameters<Parameters<typeof db.tran
   return found.length === ids.length;
 }
 
-export async function createFamilyStory(userId: string, input: Create): Promise<ActionResult> {
-  return withWritableTree(userId, input.treeId, async (tx) => {
+export async function createFamilyStory(userId: string, input: Create): Promise<ActionResult<{ id: string }>> {
+  return withWritableTree<{ ok: true; id: string }>(userId, input.treeId, async (tx) => {
     if (!await participantsBelongToTree(tx, input.treeId, input.personIds))
-      return { ok: false, message: "Todos los participantes deben pertenecer a este árbol." };
+      return { ok: false, message: "Todas las personas elegidas deben pertenecer a este árbol." };
     const [story] = await tx.insert(familyStory).values({
       treeId: input.treeId, authorId: userId, title: input.title, body: input.body,
     }).returning({ id: familyStory.id });
     if (input.personIds.length) await tx.insert(storyPerson).values(input.personIds.map((personId) => ({ treeId: input.treeId, storyId: story.id, personId })));
-    return { ok: true };
+    return { ok: true, id: story.id };
   });
 }
 
 export async function updateFamilyStory(userId: string, input: Update): Promise<ActionResult> {
   return withWritableTree(userId, input.treeId, async (tx) => {
     if (!await participantsBelongToTree(tx, input.treeId, input.personIds))
-      return { ok: false, message: "Todos los participantes deben pertenecer a este árbol." };
+      return { ok: false, message: "Todas las personas elegidas deben pertenecer a este árbol." };
     const updated = await tx.update(familyStory).set({ title: input.title, body: input.body, updatedAt: new Date() })
       .where(and(eq(familyStory.id, input.storyId), eq(familyStory.treeId, input.treeId)))
       .returning({ id: familyStory.id });
-    if (!updated.length) return { ok: false, message: "El relato ya no existe en este árbol." };
+    if (!updated.length) return { ok: false, message: "Esta historia ya no existe en el árbol." };
     await tx.delete(storyPerson).where(and(eq(storyPerson.treeId, input.treeId), eq(storyPerson.storyId, input.storyId)));
     if (input.personIds.length) await tx.insert(storyPerson).values(input.personIds.map((personId) => ({ treeId: input.treeId, storyId: input.storyId, personId })));
     return { ok: true };
@@ -50,29 +51,7 @@ export async function deleteFamilyStory(userId: string, input: Delete): Promise<
   return withWritableTree(userId, input.treeId, async (tx) => {
     const deleted = await tx.delete(familyStory).where(and(eq(familyStory.treeId, input.treeId), eq(familyStory.id, input.storyId)))
       .returning({ id: familyStory.id });
-    return deleted.length ? { ok: true } : { ok: false, message: "El relato ya no existe en este árbol." };
-  });
-}
-
-export async function addStoryParticipant(userId: string, input: Participant): Promise<ActionResult> {
-  return withWritableTree(userId, input.treeId, async (tx) => {
-    const [story] = await tx.select({ id: familyStory.id }).from(familyStory)
-      .where(and(eq(familyStory.treeId, input.treeId), eq(familyStory.id, input.storyId))).limit(1);
-    if (!story) return { ok: false, message: "El relato ya no existe en este árbol." };
-    if (!await participantsBelongToTree(tx, input.treeId, [input.personId]))
-      return { ok: false, message: "La persona no pertenece a este árbol." };
-    await tx.insert(storyPerson).values({ treeId: input.treeId, storyId: input.storyId, personId: input.personId }).onConflictDoNothing();
-    return { ok: true };
-  });
-}
-
-export async function removeStoryParticipant(userId: string, input: Participant): Promise<ActionResult> {
-  return withWritableTree(userId, input.treeId, async (tx) => {
-    const [story] = await tx.select({ id: familyStory.id }).from(familyStory)
-      .where(and(eq(familyStory.treeId, input.treeId), eq(familyStory.id, input.storyId))).limit(1);
-    if (!story) return { ok: false, message: "El relato ya no existe en este árbol." };
-    await tx.delete(storyPerson).where(and(eq(storyPerson.treeId, input.treeId), eq(storyPerson.storyId, input.storyId), eq(storyPerson.personId, input.personId)));
-    return { ok: true };
+    return deleted.length ? { ok: true } : { ok: false, message: "Esta historia ya no existe en el árbol." };
   });
 }
 
@@ -92,9 +71,29 @@ export async function getAccessibleStories(userId: string, treeId: string, filte
         .where(and(eq(storyPerson.treeId, treeId), eq(storyPerson.personId, filter.personId)))) : undefined))
     .orderBy(desc(familyStory.createdAt), desc(familyStory.id));
   if (!stories.length) return [];
-  const links = await db.select({ storyId: storyPerson.storyId, id: person.id, displayName: person.displayName })
+  const links = await db.select({ storyId: storyPerson.storyId, id: person.id, displayName: person.displayName, ...portraitAndYears })
     .from(storyPerson).innerJoin(person, and(eq(person.treeId, storyPerson.treeId), eq(person.id, storyPerson.personId)))
     .where(and(eq(storyPerson.treeId, treeId), inArray(storyPerson.storyId, stories.map((story) => story.id))))
     .orderBy(person.displayName);
-  return stories.map((story) => ({ ...story, participants: links.filter((link) => link.storyId === story.id).map(({ id, displayName }) => ({ id, displayName })) }));
+  return stories.map((story) => ({ ...story, participants: links.filter((link) => link.storyId === story.id).map(({ id, displayName, profileMediaId }) => ({ id, displayName, profileMediaId })) }));
+}
+
+/** One story, shared by a page and its metadata. Null when it is missing or not accessible. */
+export const getAccessibleStory = cache(async (userId: string, treeId: string, storyId: string) =>
+  (await getAccessibleStories(userId, treeId, { storyId }))?.[0] ?? null);
+
+/** The stories above and below this one in the index. Call after checking access to the tree. */
+export async function getStoryNeighbors(treeId: string, storyId: string) {
+  // Compared in SQL: a JS Date would lose the microseconds that order two stories saved together.
+  const { rows: [row] } = await db.execute<{ previous_id: string | null; previous_title: string | null; next_id: string | null; next_title: string | null }>(sql`
+    select previous_id::text, previous_title, next_id::text, next_title from (
+      select id, lag(id) over w as previous_id, lag(title) over w as previous_title, lead(id) over w as next_id, lead(title) over w as next_title
+      from family_story where tree_id = ${treeId}::uuid
+      window w as (order by created_at desc, id desc)
+    ) ordered where id = ${storyId}::uuid
+  `);
+  return {
+    previous: row?.previous_id ? { id: row.previous_id, title: row.previous_title! } : null,
+    next: row?.next_id ? { id: row.next_id, title: row.next_title! } : null,
+  };
 }

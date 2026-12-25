@@ -6,21 +6,26 @@ import { createPersonEvent, updatePersonEvent, deletePersonEvent } from "@/lib/p
 import { postgresErrorCode, type ActionResult } from "@/lib/action-result";
 import { validatedAction } from "@/lib/validated-action";
 
+function refreshEvents({ treeId, personId }: { treeId: string; personId: string }) {
+  revalidatePath(`/dashboard/trees/${treeId}`); // Cards show birth and death years.
+  revalidatePath(`/dashboard/trees/${treeId}/people/${personId}`);
+}
+
 const duplicateMessage = (error: unknown) => postgresErrorCode(error) === "23505"
   ? "Ya existe un nacimiento o fallecimiento para esta persona." : "No se pudo guardar el acontecimiento. Inténtalo de nuevo.";
 
 export async function createEventAction(input: unknown): Promise<ActionResult> {
   return validatedAction(input, eventSchema, "createEvent", createPersonEvent,
-    ({ treeId, personId }) => revalidatePath(`/dashboard/trees/${treeId}/people/${personId}`), duplicateMessage);
+    refreshEvents, duplicateMessage);
 }
 
 export async function updateEventAction(input: unknown): Promise<ActionResult> {
   return validatedAction(input, updateEventSchema, "updateEvent", updatePersonEvent,
-    ({ treeId, personId }) => revalidatePath(`/dashboard/trees/${treeId}/people/${personId}`), duplicateMessage);
+    refreshEvents, duplicateMessage);
 }
 
 export async function deleteEventAction(input: unknown): Promise<ActionResult> {
   return validatedAction(input, deleteEventSchema, "deleteEvent", deletePersonEvent,
-    ({ treeId, personId }) => revalidatePath(`/dashboard/trees/${treeId}/people/${personId}`),
+    refreshEvents,
     () => "No se pudo eliminar el acontecimiento. Inténtalo de nuevo.");
 }

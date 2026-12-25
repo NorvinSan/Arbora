@@ -65,3 +65,64 @@ test("acciones desde el árbol: altas atómicas, personas existentes, permisos y
     await pool.end();
   }
 });
+
+test("hijo con dos progenitores: solo la pareja de la persona elegida y todo o nada", { timeout: 60_000 }, async () => {
+  const url = process.env.DATABASE_URL;
+  assert.ok(url && ["localhost", "127.0.0.1"].includes(new URL(url).hostname), "Se requiere PostgreSQL local.");
+  const { addRelative } = await import("../../src/lib/tree-relative");
+  const { addRelativeSchema } = await import("../../src/lib/tree-form-schemas");
+  const pool = new Pool({ connectionString: url });
+  const [owner, treeId, otherTreeId, anchor, partner, stranger, existing, foreign] = Array.from({ length: 8 }, () => randomUUID());
+  const add = (values: Record<string, unknown>) => addRelative(owner, addRelativeSchema.parse({
+    treeId, anchorId: anchor, relationship: "child", personMode: "new", existingId: "",
+    person: { displayName: "Hija", givenName: "", familyName: "", lifeStatus: "unknown", whereaboutsStatus: "unknown" },
+    relationType: "adoptive", kind: "partnership", startDate: "", endDate: "", ...values,
+  }));
+  const state = async () => (await pool.query(`select (select count(*)::int from person where tree_id = $1) as people,
+    (select count(*)::int from parent_child where tree_id = $1) as links, (select count(*)::int from partnership where tree_id = $1) as couples`, [treeId])).rows[0];
+  const parentsOf = async (id: string) => (await pool.query("select parent_id, relation_type from parent_child where tree_id = $1 and child_id = $2", [treeId, id])).rows;
+  try {
+    await pool.query('insert into "user" (id, name, email) values ($1, $2, $3)', [owner, "Test", `${owner}@example.invalid`]);
+    await pool.query("insert into family_tree (id, owner_id, name) values ($1, $2, 'Principal'), ($3, $2, 'Aislado')", [treeId, owner, otherTreeId]);
+    for (const [id, tree] of [[anchor, treeId], [partner, treeId], [stranger, treeId], [existing, treeId], [foreign, otherTreeId]]) {
+      await pool.query("insert into person (id, tree_id, display_name) values ($1, $2, 'Familiar')", [id, tree]);
+    }
+    const [personA, personB] = [anchor, partner].sort();
+    await pool.query("insert into partnership (tree_id, person_a_id, person_b_id, kind) values ($1, $2, $3, 'union')", [treeId, personA, personB]);
+
+    const before = await state();
+    for (const otherParentId of [stranger, foreign, anchor, randomUUID()]) {
+      assert.equal((await add({ otherParentId })).ok, false, "Solo vale una pareja registrada.");
+      assert.deepEqual(await state(), before, "No queda ni la persona nueva ni el primer vínculo.");
+    }
+
+    // The couple reads the same from either side.
+    for (const [anchorId, otherParentId] of [[anchor, partner], [partner, anchor]]) {
+      const added = await add({ anchorId, otherParentId });
+      assert.ok(added.ok);
+      const links = await parentsOf(added.id);
+      assert.deepEqual(links.map((row) => row.parent_id).sort(), [personA, personB]);
+      assert.ok(links.every((row) => row.relation_type === "adoptive"));
+    }
+    const single = await add({});
+    assert.ok(single.ok);
+    assert.deepEqual((await parentsOf(single.id)).map((row) => row.parent_id), [anchor]);
+
+    // The second link fails (already a child of the partner; then a cycle), so the first one must not remain.
+    await pool.query("insert into parent_child (tree_id, parent_id, child_id, relation_type) values ($1, $2, $3, 'biological')", [treeId, partner, existing]);
+    assert.equal((await add({ personMode: "existing", existingId: existing, otherParentId: partner })).ok, false);
+    assert.deepEqual((await parentsOf(existing)).map((row) => row.parent_id), [partner]);
+    await pool.query("insert into parent_child (tree_id, parent_id, child_id, relation_type) values ($1, $2, $3, 'biological')", [treeId, stranger, partner]);
+    assert.equal((await add({ personMode: "existing", existingId: stranger, otherParentId: partner })).ok, false);
+    assert.deepEqual(await parentsOf(stranger), []);
+
+    // A leftover value is ignored for other relationships.
+    const parent = await add({ relationship: "parent", otherParentId: partner });
+    assert.ok(parent.ok);
+    assert.deepEqual((await parentsOf(anchor)).map((row) => row.parent_id), [parent.id]);
+  } finally {
+    await pool.query("delete from family_tree where id in ($1, $2)", [treeId, otherTreeId]);
+    await pool.query('delete from "user" where id = $1', [owner]);
+    await pool.end();
+  }
+});

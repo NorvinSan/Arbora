@@ -20,9 +20,9 @@ function filePath(key: string) {
 
 export const mediaStorage: MediaStorage = {
   async put(treeId, bytes) {
-    const key = `${treeId}/${randomUUID()}`;
+    const key = `${treeId.toLowerCase()}/${randomUUID()}`;
     const path = filePath(key);
-    await mkdir(join(/* turbopackIgnore: true */ root, treeId), { recursive: true });
+    await mkdir(join(/* turbopackIgnore: true */ root, treeId.toLowerCase()), { recursive: true });
     await writeFile(path, bytes, { flag: "wx", mode: 0o600 });
     return key;
   },
@@ -32,3 +32,8 @@ export const mediaStorage: MediaStorage = {
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   },
 };
+
+/** Call after the database commit. The records are gone, so a leftover file is logged, not reported as a failure. */
+export async function discardFiles(keys: string[]) {
+  for (const key of keys) await mediaStorage.remove(key).catch((error) => console.error("Media file cleanup failed", key, error));
+}

@@ -1,145 +1,152 @@
+import { cache } from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ArrowUpRight, BookOpen, GitBranch, MapPin, UsersRound } from "lucide-react";
-import { RemoveRelationButton } from "@/components/remove-relation-button";
-import { RemovePartnershipButton } from "@/components/remove-partnership-button";
+import { ArrowLeft, Network, PenLine } from "lucide-react";
+import { cn } from "cn";
 import { EventForm } from "@/components/event-form";
-import { eventLabels, formatEventDate } from "@/lib/event-form-schemas";
-import { getPersonEvents } from "@/lib/person-events";
-import { getAccessibleStories } from "@/lib/family-stories";
-import { requireSession } from "@/lib/session";
-import { getAccessiblePerson, getAccessibleTree, getFamilyRelations } from "@/lib/trees";
-import { MAX_GENERATIONS } from "@/lib/tree-exploration-options";
-import { PersonPortrait } from "@/components/person-portrait";
-import { PersonPhotos } from "@/components/person-photos";
+import { EmptyState, SectionHeader } from "@/components/page-parts";
 import { PersonDocuments } from "@/components/person-documents";
+import { PersonEdit } from "@/components/person-edit";
+import { dateInProse, PersonFacts } from "@/components/person-facts";
+import { PersonFamily } from "@/components/person-family";
+import { PersonPhotos } from "@/components/person-photos";
+import { PersonPortrait } from "@/components/person-portrait";
+import { PersonSectionNav } from "@/components/person-section-nav";
+import { PersonTimeline } from "@/components/person-timeline";
+import { Button } from "@/components/ui/button";
+import { getAccessibleStories } from "@/lib/family-stories";
+import { getPersonEvents } from "@/lib/person-events";
 import { getPersonDocuments, getPersonPhotos } from "@/lib/person-media";
-import { getAccessiblePeople } from "@/lib/trees";
+import { requireTree } from "@/lib/tree-access";
+import { MAX_GENERATIONS } from "@/lib/tree-exploration-options";
+import { getAccessiblePeople, getAccessiblePerson, getFamilyRelations } from "@/lib/trees";
+import { isUuid } from "@/lib/uuid";
 
+type Props = {
+  params: Promise<{ treeId: string; personId: string }>;
+  searchParams: Promise<{ focus?: string; guide?: string; mode?: string; generations?: string }>;
+};
 
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const labels = { biological: "Biológico", adoptive: "Adoptivo", other: "No especificado" };
-const partnershipLabels = { marriage: "Matrimonio", union: "Unión", partnership: "Pareja" };
+const findPerson = cache(async (treeId: string, personId: string) => {
+  const access = await requireTree(treeId);
+  return { ...access, person: isUuid(personId) ? await getAccessiblePerson(access.user.id, treeId, personId) : null };
+});
 
-export default async function PersonPage({ params, searchParams }: { params: Promise<{ treeId: string; personId: string }>; searchParams: Promise<{ focus?: string; guide?: string; mode?: string; generations?: string }> }) {
-  const { user } = await requireSession();
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { treeId, personId } = await params;
-  if (!uuid.test(treeId) || !uuid.test(personId)) notFound();
+  return { title: (await findPerson(treeId, personId)).person?.displayName ?? "Persona no disponible" };
+}
 
-  const tree = await getAccessibleTree(user.id, treeId);
-  if (!tree) notFound();
-  const member = await getAccessiblePerson(user.id, treeId, personId);
-  if (!member) notFound();
-  const [{ parents, children, partners }, events, stories, photos, documents, people] = await Promise.all([getFamilyRelations(treeId, personId), getPersonEvents(treeId, personId), getAccessibleStories(user.id, treeId, { personId }), getPersonPhotos(treeId, personId), getPersonDocuments(treeId, personId), getAccessiblePeople(user.id, treeId)]);
+const count = (total: number, one: string, many: string) => total ? [`${total} ${total === 1 ? one : many}`] : [];
+
+export default async function PersonPage({ params, searchParams }: Props) {
+  const { treeId, personId } = await params;
+  const { user, canEdit, person } = await findPerson(treeId, personId);
+  if (!person) notFound();
+  const [family, events, stories, photos, documents, people] = await Promise.all([
+    getFamilyRelations(treeId, personId), getPersonEvents(treeId, personId), getAccessibleStories(user.id, treeId, { personId }),
+    getPersonPhotos(treeId, personId), getPersonDocuments(treeId, personId), canEdit ? getAccessiblePeople(user.id, treeId) : [],
+  ]);
   if (!stories) notFound();
-  const canEdit = tree.ownerId === user.id || tree.collaboratorRole === "editor";
-  const profilePhoto = photos.find((photo) => photo.isProfile) ?? photos[0];
-  const context = await searchParams;
-  const savedFocus = context.focus && uuid.test(context.focus) ? context.focus : personId;
-  const generationCount = Number(context.generations);
-  const generations = Number.isInteger(generationCount) && generationCount >= 1 && generationCount <= MAX_GENERATIONS ? generationCount : 4;
-  const mode = context.mode === "ancestors" || context.mode === "descendants" ? context.mode : null;
-  const guide = canEdit && context.guide === "1" ? "&guide=1" : "";
-  const treeUrl = (focus: string, branch: string | null = null) => `/dashboard/trees/${treeId}?person=${focus}&generations=${generations}${branch ? `&mode=${branch}` : ""}${guide}`;
-  const profileContext = `?focus=${savedFocus}&generations=${generations}${mode ? `&mode=${mode}` : ""}${guide}`;
 
-  return (
-    <article className="atlas atlas-profile mx-auto max-w-5xl space-y-9">
-      <Link href={treeUrl(savedFocus, mode)} className="atlas-back">
-        <ArrowLeft className="size-4 shrink-0" /> Volver al árbol · {tree.name}
-      </Link>
-      <header className="atlas-cover">
-        <PersonPortrait treeId={treeId} mediaId={profilePhoto?.id} name={member.displayName} className="atlas-portrait" sizes="200px" />
-        <div className="relative min-w-0">
-          <p className="flex items-center gap-2 text-sm font-medium text-[#b6e7cc]">
-            <GitBranch className="size-4" /> Perfil familiar
-          </p>
-          <h1 className="my-3 font-heading text-4xl leading-[1.04] tracking-tight sm:text-6xl">{member.displayName}</h1>
-          <p className="text-sm text-[#dbece2]">
-            {member.lifeStatus === "living" ? "Vive" : member.lifeStatus === "deceased" ? "Fallecido/a" : "Estado vital desconocido"}
-            {member.whereaboutsStatus === "missing" ? " · Paradero desconocido" : ""}
-          </p>
-        </div>
-      </header>
-      {member.biography && <p className="max-w-[68ch] whitespace-pre-wrap text-lg leading-relaxed text-[#284538] sm:text-xl">{member.biography}</p>}
-      <section aria-label="Historia de vida" className="atlas-history">
-        <h2 className="section-title">Historia de vida</h2>
-        {canEdit && <div className="atlas-add"><EventForm treeId={treeId} personId={personId} /></div>}
-        {events.length === 0 ? <p className="mt-5 text-[#52685f]">Todavía no hay acontecimientos registrados para esta persona.</p> : (
-          <ol className="atlas-timeline">
-            {events.map((event) => <li key={event.id}>
-              <p className="atlas-date">{formatEventDate(event.year, event.month, event.day, event.qualifier)}</p>
-              <div className="min-w-0">
-                <p className="mb-1 text-sm font-semibold text-[#386550]">{eventLabels[event.type]}</p>
-                <h3 className="font-heading text-2xl leading-tight tracking-tight text-[#163a30] sm:text-3xl">{event.title}</h3>
-                {event.place && <p className="mt-2 flex items-center gap-1.5 text-sm text-[#456353]">
-                  <MapPin className="size-4 shrink-0" /><span className="sr-only">Lugar: </span>{event.place}
-                </p>}
-                {event.description && <p className="mt-3 max-w-[65ch] whitespace-pre-wrap leading-7 text-[#324c41]">{event.description}</p>}
-                {canEdit && <EventForm treeId={treeId} personId={personId} event={event} />}
-              </div>
-            </li>)}
-          </ol>
-        )}
-      </section>
-      <nav aria-label="Explorar el árbol" className="flex flex-wrap gap-2">
-        <Link className="atlas-chip" href={treeUrl(personId)}>Ver en el árbol</Link>
-        <Link className="atlas-chip" href={treeUrl(personId, "ancestors")}>Ver ascendientes</Link>
-        <Link className="atlas-chip" href={treeUrl(personId, "descendants")}>Ver descendientes</Link>
-      </nav>
-      <PersonPhotos key={`photos-${personId}`} treeId={treeId} personId={personId} photos={photos} people={people} canEdit={canEdit} profileContext={profileContext} />
-      <PersonDocuments key={`docs-${personId}`} treeId={treeId} personId={personId} documents={documents} people={people} canEdit={canEdit} profileContext={profileContext} />
-      <section aria-label="Historias familiares" className="space-y-5">
-        <div><p className="eyebrow mb-2 inline-flex items-center gap-2"><BookOpen className="size-4" /> Recuerdos compartidos</p><h2 className="section-title">Historias familiares</h2></div>
-        {stories.length === 0 ? <p className="soft-panel border-dashed p-6 text-sm text-[#718274]">Todavía no hay relatos asociados a esta persona. <Link className="text-link" href={`/dashboard/trees/${treeId}/stories`}>Ver las historias del árbol</Link></p> :
-          <ul className="grid gap-4 sm:grid-cols-2">{stories.map((story) => <li key={story.id} className="soft-panel space-y-2 p-5"><p className="text-xs text-[#718274]">{story.createdAt.toLocaleDateString("es-ES", { dateStyle: "long" })}</p><Link className="text-link font-heading text-xl" href={`/dashboard/trees/${treeId}/stories/${story.id}`}>{story.title}</Link><p className="line-clamp-2 whitespace-pre-wrap text-sm text-[#516655]">{story.body}</p></li>)}</ul>}
-      </section>
-      <section aria-label="Familiares" className="space-y-6">
-        <div><p className="eyebrow mb-2">Personas que nos conectan</p><h2 className="section-title">Vínculos familiares</h2></div>
-        <div className="grid items-start gap-6 lg:grid-cols-2">
-        {([
-          { title: "Progenitores", relatives: parents, isParent: true },
-          { title: "Hijos e hijas", relatives: children, isParent: false },
-        ] as const).map(({ title, relatives, isParent }) => (
-          <div key={title} className="soft-panel space-y-5 p-5 sm:p-6">
-            <div className="flex items-center justify-between gap-3"><h3 className="font-heading text-xl font-semibold text-[#193d2b]">{title}</h3><span className="rounded-full bg-[#edf4e9] px-2.5 py-1 text-xs font-semibold text-[#4d7955]">{relatives.length}</span></div>
-             {relatives.length === 0 ? <div className="flex items-center gap-3 rounded-xl border border-dashed border-[#dce8d8] bg-[#fbfcf9] p-5 text-sm text-[#718274]"><UsersRound className="size-5 shrink-0" /> No hay {isParent ? "ascendientes" : "descendientes"} registrados.</div> : (
-              <ul className="space-y-3">
-                {relatives.map((relative) => (
-                  <li key={relative.id} className="rounded-xl border border-[#e1e9de] bg-[#fcfdfb] p-4">
-                     <div className="flex items-center gap-3"><span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#e8f1e4] font-heading text-lg text-[#356747]">{relative.displayName.charAt(0).toLocaleUpperCase("es")}</span><div className="min-w-0 flex-1"><Link href={`/dashboard/trees/${treeId}/people/${relative.id}${profileContext}`} className="text-link inline-flex max-w-full items-center gap-1 text-sm"><span className="truncate">{relative.displayName}</span><ArrowUpRight className="size-3.5 shrink-0" /></Link><p className="mt-1 text-xs text-[#738675]">{labels[relative.relationType]} · <Link className="text-link" href={treeUrl(relative.id)}>Ver en árbol</Link></p></div></div>
-                    {canEdit && <details><summary className="atlas-edit">Gestionar vínculo</summary><RemoveRelationButton treeId={treeId} parentId={isParent ? relative.id : personId} childId={isParent ? personId : relative.id} /></details>}
-                  </li>
-                ))}
-              </ul>
-            )}
+  // The branch being explored travels in the query, so going back lands on the same view of the tree.
+  const context = await searchParams;
+  const focus = context.focus && isUuid(context.focus) ? context.focus : personId;
+  const asked = Number(context.generations);
+  const generations = Number.isInteger(asked) && asked >= 1 && asked <= MAX_GENERATIONS ? asked : 4;
+  const mode = context.mode === "ancestors" || context.mode === "descendants" ? `&mode=${context.mode}` : "";
+  const treeQuery = `&generations=${generations}${canEdit && context.guide === "1" ? "&guide=1" : ""}`;
+  const profileContext = `?focus=${focus}${treeQuery}${mode}`;
+  const treePath = `/dashboard/trees/${treeId}`;
+
+  const birth = events.find((event) => event.type === "birth");
+  const death = events.find((event) => event.type === "death");
+  const life = [
+    birth && birth.year !== null && `Nació ${dateInProse(birth)}`,
+    death && death.year !== null ? `Falleció ${dateInProse(death)}` : person.lifeStatus === "deceased" && "Falleció",
+  ].filter(Boolean);
+  const shortName = person.givenName && person.givenName.length <= 24 ? person.givenName : person.displayName.length <= 24 ? person.displayName : person.displayName.split(/\s+/)[0].slice(0, 24);
+  const links = family.parents.length + family.partners.length + family.children.length;
+  const losses = [
+    ...(person.biography ? ["su biografía"] : []), ...count(events.length, "momento", "momentos"), ...count(links, "vínculo familiar", "vínculos familiares"),
+    ...count(photos.filter((photo) => photo.people.length === 1).length, "foto en la que solo aparece esta persona", "fotos en las que solo aparece esta persona"),
+    ...count(documents.filter((document) => document.people.length === 1).length, "documento suyo", "documentos suyos"),
+  ];
+  const edit = { treeId, person, losses };
+  const newStory = <Button asChild variant="outline" size="sm" className="max-w-full"><Link href={`${treePath}/stories/new?person=${personId}`}><PenLine aria-hidden="true" /><span className="truncate">Escribir una historia sobre {shortName}</span></Link></Button>;
+
+  const sections = [
+    { id: "biografia", label: "Biografía", show: canEdit || !!person.biography },
+    { id: "momentos", label: "Momentos", show: canEdit || events.length > 0 },
+    { id: "fotos", label: "Fotos", show: canEdit || photos.length > 0 },
+    { id: "documentos", label: "Documentos", show: canEdit || documents.length > 0 },
+    { id: "historias", label: "Historias", show: canEdit || stories.length > 0 },
+  ].filter(({ show }) => show);
+  const shows = (id: string) => sections.some((section) => section.id === id);
+
+  return <article className="pb-16 sm:pb-24">
+    <header className="relative">
+      {/* On desktop the portrait hangs over the edge of the canopy, above the family rail. */}
+      <div aria-hidden="true" className="canopy absolute inset-x-0 top-0 bottom-0 lg:bottom-20" />
+      <div className="page-shell relative grid text-on-ink lg:grid-cols-[minmax(0,1fr)_19rem] lg:gap-x-16">
+        <div className="flex min-w-0 flex-col items-start pt-3 pb-8 sm:pt-5 lg:pb-32">
+          <Link href={`${treePath}?person=${focus}${treeQuery}${mode}`} className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-lg text-sm font-medium text-on-ink-muted outline-on-ink transition-colors hover:text-on-ink"><ArrowLeft aria-hidden="true" className="size-4 shrink-0" />Volver al árbol</Link>
+          <PersonPortrait treeId={treeId} mediaId={person.profileMediaId} name={person.displayName} sizes="128px" className="mt-4 size-32 rounded-2xl bg-ink-raised text-on-ink-muted lg:hidden" />
+          <h1 className={cn("mt-6 font-heading font-medium tracking-[-0.025em] [overflow-wrap:anywhere] lg:mt-auto lg:pt-12", person.displayName.length > 48 ? "text-3xl sm:text-4xl lg:text-5xl" : "text-[2.75rem] sm:text-6xl lg:text-7xl", "leading-[1.04] sm:leading-[1.02]")}>{person.displayName}</h1>
+          {(life.length > 0 || person.whereaboutsStatus === "missing") && <p className="mt-4 font-heading text-lg text-on-ink-muted sm:text-xl">
+            {life.join(". ")}{person.whereaboutsStatus === "missing" && <span className="text-on-ink">{life.length > 0 && ". "}Su paradero se desconoce</span>}.</p>}
+          <div className="mt-7 flex flex-wrap gap-2">
+            <Button asChild variant="on-ink" size="lg"><Link href={`${treePath}?person=${personId}${treeQuery}`}><Network aria-hidden="true" /> Ver en el árbol</Link></Button>
+            {canEdit && <PersonEdit key={personId} {...edit} />}
           </div>
-        ))}
         </div>
-      </section>
-      <section aria-label="Parejas" className="space-y-6">
-        <div><p className="eyebrow mb-2">Vínculos de pareja</p><h2 className="section-title">Parejas</h2></div>
-        {partners.length === 0 ? (
-          <div className="soft-panel border-dashed p-5 text-sm text-[#718274]">No hay relaciones de pareja registradas.</div>
-        ) : (
-          <ul className="grid items-start gap-4 sm:grid-cols-2">
-            {partners.map((partner) => (
-              <li key={partner.partnershipId} className="soft-panel space-y-3 p-5">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                     <Link href={`/dashboard/trees/${treeId}/people/${partner.id}${profileContext}`} className="text-link inline-flex max-w-full items-center gap-1 font-semibold"><span className="truncate">{partner.displayName}</span><ArrowUpRight className="size-4 shrink-0" /></Link>
-                     <p className="mt-1 text-sm text-[#667a6a]">{partnershipLabels[partner.kind]}</p>
-                     <Link className="text-link text-xs" href={treeUrl(partner.id)}>Ver en árbol</Link>
-                  </div>
-                </div>
-                <p className="text-sm text-[#667a6a]">Inicio: {partner.startYear === null ? "Sin fecha de inicio" : formatEventDate(partner.startYear, partner.startMonth, partner.startDay, partner.startQualifier)}</p>
-                <p className="text-sm text-[#667a6a]">Fin: {partner.endYear === null ? "Sin fecha de fin" : formatEventDate(partner.endYear, partner.endMonth, partner.endDay, partner.endQualifier)}</p>
-                {canEdit && <details><summary className="atlas-edit">Gestionar pareja</summary><RemovePartnershipButton treeId={treeId} partnershipId={partner.partnershipId} /></details>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </article>
-  );
+        <PersonPortrait treeId={treeId} mediaId={person.profileMediaId} name={person.displayName} sizes="304px" className="mt-14 h-auto min-h-80 w-full self-stretch rounded-3xl bg-ink-raised text-on-ink-muted max-lg:hidden" />
+      </div>
+    </header>
+
+    <div className="page-shell lg:grid lg:grid-cols-[minmax(0,1fr)_19rem] lg:gap-x-16">
+      <aside aria-label="Familia y datos" className="space-y-8 pt-8 pb-10 lg:sticky lg:top-(--bar) lg:col-start-2 lg:row-start-1 lg:max-h-[calc(100dvh-var(--bar))] lg:self-start lg:overflow-y-auto lg:px-2 lg:-mx-2 lg:[scrollbar-width:thin]">
+        <PersonFamily key={personId} treeId={treeId} person={{ id: personId, displayName: person.displayName }} family={family} canEdit={canEdit} profileContext={profileContext} treeQuery={treeQuery} />
+        <PersonFacts person={person} birth={birth} death={death} />
+      </aside>
+
+      <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:-mt-20">
+        {sections.length > 1 && <PersonSectionNav sections={sections} />}
+        <div className="space-y-14 pt-8 sm:space-y-16 sm:pt-10">
+          {sections.length === 0 && <p className="text-muted-foreground">Todavía no se ha contado nada sobre {shortName}.</p>}
+
+          {shows("biografia") && <section id="biografia" tabIndex={-1} aria-labelledby="biografia-titulo" className="scroll-mt-14 outline-none">
+            <h2 id="biografia-titulo" className={person.biography ? "sr-only" : "section-title mb-5"}>Biografía</h2>
+            {person.biography ? <p className="max-w-[62ch] font-heading text-[1.1875rem] leading-[1.7] whitespace-pre-wrap [overflow-wrap:anywhere] sm:text-xl sm:leading-[1.7]">{person.biography}</p>
+              : <div className="space-y-4"><p className="max-w-prose font-heading text-xl leading-relaxed text-muted-foreground">Aún nadie ha contado quién {person.lifeStatus === "deceased" ? "fue" : "es"} {shortName}. Unas pocas líneas bastan para empezar.</p><PersonEdit key={personId} {...edit} biography /></div>}
+          </section>}
+
+          {shows("momentos") && <section id="momentos" tabIndex={-1} aria-labelledby="momentos-titulo" className="scroll-mt-14 space-y-6 outline-none">
+            <SectionHeader id="momentos-titulo" title="Momentos" action={canEdit && events.length > 0 && <EventForm treeId={treeId} personId={personId} taken={events.map(({ type }) => type).filter((type) => type === "birth" || type === "death")} />} />
+            {events.length > 0 ? <PersonTimeline treeId={treeId} personId={personId} events={events} canEdit={canEdit} />
+              : <EmptyState inline action={<EventForm treeId={treeId} personId={personId} taken={[]} />}>Su nacimiento es un buen primer momento.</EmptyState>}
+          </section>}
+
+          {shows("fotos") && <PersonPhotos key={`fotos-${personId}`} treeId={treeId} person={{ id: personId, displayName: person.displayName }} photos={photos} people={people} canEdit={canEdit} profileContext={profileContext} portraitId={person.profileMediaId} />}
+          {shows("documentos") && <PersonDocuments key={`documentos-${personId}`} treeId={treeId} person={{ id: personId, displayName: person.displayName }} documents={documents} people={people} canEdit={canEdit} profileContext={profileContext} />}
+
+          {shows("historias") && <section id="historias" tabIndex={-1} aria-labelledby="historias-titulo" className="scroll-mt-14 space-y-4 outline-none">
+            <SectionHeader id="historias-titulo" title="Historias" action={canEdit && stories.length > 0 && newStory} />
+            {stories.length === 0 ? <EmptyState inline action={newStory}>Todavía no aparece en ninguna historia.</EmptyState>
+              : <ul className="divide-y border-y">{stories.map((story) => <li key={story.id}>
+                <Link href={`${treePath}/stories/${story.id}`} className="group block py-5">
+                  <h3 className="font-heading text-xl leading-snug font-medium decoration-primary/35 underline-offset-4 [overflow-wrap:anywhere] group-hover:underline sm:text-2xl">{story.title}</h3>
+                  <p className="mt-1.5 line-clamp-2 max-w-prose leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{story.body}</p>
+                  <span className="mt-3 flex items-center gap-3 text-sm text-muted-foreground">
+                    <span className="flex shrink-0 -space-x-2">{story.participants.slice(0, 5).map((item) => <PersonPortrait key={item.id} treeId={treeId} mediaId={item.profileMediaId} name={item.displayName} sizes="32px" className="size-8 ring-2 ring-background" />)}</span>
+                    <span className="line-clamp-2 min-w-0">{story.participants.length === 1 ? story.participants[0].displayName : `${story.participants.length} personas en esta historia`}</span>
+                  </span>
+                </Link>
+              </li>)}</ul>}
+          </section>}
+        </div>
+      </div>
+    </div>
+  </article>;
 }

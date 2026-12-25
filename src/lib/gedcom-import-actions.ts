@@ -10,7 +10,8 @@ import type { ActionResult } from "@/lib/action-result";
 
 const schema = z.object({ name: z.string().trim().min(1, "Ponle nombre al árbol.").max(200), file: z.custom<File>((value) => value instanceof File, "Selecciona un archivo .ged.") });
 const confirmSchema = schema.extend({ token: z.string().max(300) });
-type Preview = { counts: { people: number; relations: number; events: number }; warnings: string[]; errors: string[]; token: string | null };
+type Preview = { counts: { people: number; relations: number; events: number }; warnings: string[]; warningCount: number; errors: string[]; errorCount: number; token: string | null };
+const previewMessages = 30; // A broken file can produce hundreds of thousands.
 const previewLifetime = 30 * 60 * 1000;
 
 function signature(payload: string) {
@@ -35,9 +36,10 @@ export async function previewGedcomAction(input: unknown): Promise<ActionResult<
       const hash = parsed.errors.length ? null : await digest(file);
       const timestamp = String(Date.now());
       const token = hash ? `${timestamp}.${signature(`${userId}:${name}:${hash}:${timestamp}`)}` : null;
-      return { ok: true, counts: parsed.counts, warnings: parsed.warnings, errors: parsed.errors, token };
+      return { ok: true, counts: parsed.counts, warnings: parsed.warnings.slice(0, previewMessages), warningCount: parsed.warnings.length,
+        errors: parsed.errors.slice(0, previewMessages), errorCount: parsed.errors.length, token };
     } catch (error) {
-      return { ok: true, counts: { people: 0, relations: 0, events: 0 }, warnings: [], errors: [error instanceof Error ? error.message : "No se pudo leer el archivo."], token: null };
+      return { ok: true, counts: { people: 0, relations: 0, events: 0 }, warnings: [], warningCount: 0, errors: [error instanceof Error ? error.message : "No se pudo leer el archivo."], errorCount: 1, token: null };
     }
   }, () => {}, () => "No se pudo preparar la vista previa.");
 }

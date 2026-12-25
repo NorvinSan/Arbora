@@ -1,139 +1,88 @@
 import type { Edge, Node } from "@xyflow/react";
-import ELK from "elkjs/lib/elk.bundled.js";
+import { layoutFamily, type Point } from "@/lib/family-layout";
+import type { LifeStatus, RelationType, WhereaboutsStatus } from "@/lib/labels";
 
+export type FamilyPerson = {
+  id: string; displayName: string; lifeStatus: LifeStatus; whereaboutsStatus: WhereaboutsStatus;
+  otherNames?: string | null; profileMediaId?: string | null; birthYear?: number | null; deathYear?: number | null;
+};
 export type FamilyGraphData = {
-  people: { id: string; displayName: string; lifeStatus: "living" | "deceased" | "unknown"; whereaboutsStatus: "known" | "missing" | "unknown"; profileMediaId?: string | null }[];
-  parents: { parentId: string; childId: string; relationType?: "biological" | "adoptive" | "other" }[];
-  partners: { personAId: string; personBId: string }[];
+  people: FamilyPerson[];
+  parents: { parentId: string; childId: string; relationType?: RelationType }[];
+  partners: { id?: string; personAId: string; personBId: string }[];
 };
 
-export type FamilyNode = Node<{ name: string; profileMediaId?: string | null; treeId?: string; highlighted?: boolean; connected?: boolean; lifeStatus: FamilyGraphData["people"][number]["lifeStatus"]; whereaboutsStatus: FamilyGraphData["people"][number]["whereaboutsStatus"] }, "person">;
+export type FamilyNode = Node<{ person: FamilyPerson }, "person">;
+/** `points` are canvas coordinates: the layout decides the whole route, not React Flow's handles. */
+export type FamilyEdge = Edge<{ points: Point[]; kind: RelationType | "partner" }, "family" | "partnerArc">;
+export type FamilyGraph = { nodes: FamilyNode[]; edges: FamilyEdge[]; topologyKey: string };
 
-const NODE_WIDTH = 160;
-const NODE_HEIGHT = 72;
-const PARTNER_GAP = 36;
-const elk = new ELK();
+export const NODE_WIDTH = 144;
+export const NODE_HEIGHT = 160;
+export const PARTNER_GAP = 44;
 
-// Keep the selected card at the same screen coordinates when ELK rearranges the graph.
+const relationNote: Record<RelationType, string> = { biological: "", adoptive: " (adopción)", other: " (vínculo no especificado)" };
+// Known in advance, so lines and cards exist before the browser measures anything.
+const handles = [
+  { type: "target" as const, position: "top" as never, x: NODE_WIDTH / 2, y: 0, width: 1, height: 1 },
+  { type: "source" as const, position: "bottom" as never, x: NODE_WIDTH / 2, y: NODE_HEIGHT, width: 1, height: 1 },
+];
+
+/** Keeps a card at the same place on screen when the tree is rearranged around it. */
 export function viewportKeepingNode(viewport: { x: number; y: number; zoom: number }, before: { x: number; y: number }, after: { x: number; y: number }) {
   return { x: viewport.x + (before.x - after.x) * viewport.zoom, y: viewport.y + (before.y - after.y) * viewport.zoom, zoom: viewport.zoom };
 }
 
-function pairKey(a: string, b: string) {
-  return [a, b].sort().join(":");
+const pairKey = (a: string, b: string) => a < b ? `${a}:${b}` : `${b}:${a}`;
+
+/** Changes exactly when card positions may change: people, links or the birth years that order siblings. */
+export function familyTopologyKey(data: FamilyGraphData) {
+  const text = [
+    ...data.people.map((person) => `${person.id} ${person.birthYear ?? ""}`).sort(), "|",
+    ...data.parents.map(({ parentId, childId, relationType }) => `${parentId}:${childId}:${relationType ?? "biological"}`).sort(), "|",
+    ...data.partners.map(({ personAId, personBId }) => pairKey(personAId, personBId)).sort(),
+  ].join();
+  // Short enough for session storage: two 32-bit FNV-style hashes.
+  let a = 0x811c9dc5, b = 0x1000193;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 0x01000193); b = Math.imul(b ^ code, 0x5bd1e995);
+  }
+  return (a >>> 0).toString(36) + (b >>> 0).toString(36);
 }
 
-export function buildFamilyGraph(data: FamilyGraphData) {
+export function layoutFamilyGraph(data: FamilyGraphData): FamilyGraph {
   const people = new Map(data.people.map((person) => [person.id, person]));
-  const leader = new Map(data.people.map((person) => [person.id, person.id]));
-  const root = (id: string): string => {
-    const parent = leader.get(id)!;
-    if (parent === id) return id;
-    const result = root(parent);
-    leader.set(id, result);
-    return result;
-  };
-
-  const partnerPairs = new Map<string, [string, string]>();
-  for (const { personAId, personBId } of data.partners) {
-    if (!people.has(personAId) || !people.has(personBId) || personAId === personBId) continue;
-    partnerPairs.set(pairKey(personAId, personBId), [personAId, personBId]);
-    leader.set(root(personBId), root(personAId));
+  const valid = (a: string, b: string) => a !== b && people.has(a) && people.has(b);
+  const parents = new Map<string, { parentId: string; childId: string; relationType: RelationType }>();
+  for (const { parentId, childId, relationType = "biological" } of data.parents) {
+    if (valid(parentId, childId) && !parents.has(`${parentId}:${childId}`)) parents.set(`${parentId}:${childId}`, { parentId, childId, relationType });
   }
-
-  const groups = new Map<string, string[]>();
-  for (const person of data.people) {
-    const groupId = root(person.id);
-    groups.set(groupId, [...(groups.get(groupId) ?? []), person.id]);
-  }
-  for (const members of groups.values()) {
-    // Card order must not change when a name is edited while coordinates are reused.
-    members.sort((a, b) => a.localeCompare(b));
-    if (members.length > 2) {
-      const degree = (id: string) => [...partnerPairs.values()].filter(([a, b]) => a === id || b === id).length;
-      const hub = members.reduce((best, id) => degree(id) > degree(best) ? id : best, members[0]);
-      if (degree(hub) > 1) {
-        members.splice(members.indexOf(hub), 1);
-        members.splice(Math.floor(members.length / 2), 0, hub);
-      }
-    }
-  }
+  // A couple with several periods (they separated and came back) is still one line.
+  const partners = new Map(data.partners.filter((pair) => valid(pair.personAId, pair.personBId)).map((pair) => [pairKey(pair.personAId, pair.personBId), pair]));
+  const { position, parentRoutes, partnerRoutes } = layoutFamily({
+    people: data.people, parents: [...parents.values()], partners: [...partners.values()],
+    card: { width: NODE_WIDTH, height: NODE_HEIGHT, partnerGap: PARTNER_GAP },
+  });
 
   const nodes: FamilyNode[] = data.people.map((person) => ({
-    id: person.id,
-    type: "person",
-    position: { x: 0, y: 0 },
-    data: { name: person.displayName, lifeStatus: person.lifeStatus, whereaboutsStatus: person.whereaboutsStatus, profileMediaId: person.profileMediaId },
-    draggable: false,
-    selectable: true,
-    ariaLabel: `Seleccionar a ${person.displayName}`,
+    id: person.id, type: "person", position: position.get(person.id)!, data: { person },
+    width: NODE_WIDTH, height: NODE_HEIGHT, handles, ariaLabel: person.displayName, ariaRole: "button", domAttributes: { "aria-pressed": false, "aria-roledescription": "persona" },
   }));
-  const edges: Edge[] = [];
-  const parentPairs = new Set<string>();
-  const groupEdges = new Set<string>();
-  for (const { parentId, childId, relationType } of data.parents) {
-    if (!people.has(parentId) || !people.has(childId) || parentId === childId) continue;
-    const id = `${parentId}:${childId}`;
-    if (parentPairs.has(id)) continue;
-    parentPairs.add(id);
-    edges.push({ id: `parent:${id}`, source: parentId, target: childId, sourceHandle: "child", targetHandle: "parent", type: "smoothstep", label: relationType === "adoptive" ? "Adopción" : relationType === "other" ? "Otro vínculo" : undefined, style: { stroke: relationType === "adoptive" ? "#6b78a2" : relationType === "other" ? "#9a8450" : "#719977", strokeWidth: 2, strokeDasharray: relationType === "adoptive" ? "5 4" : relationType === "other" ? "2 4" : undefined }, zIndex: 1 });
-    const from = root(parentId);
-    const to = root(childId);
-    if (from !== to) groupEdges.add(`${from}:${to}`);
-  }
-  for (const [id, [personAId, personBId]] of partnerPairs) {
-    const members = groups.get(root(personAId))!;
-    const [left, right] = members.indexOf(personAId) < members.indexOf(personBId)
-      ? [personAId, personBId] : [personBId, personAId];
-    const hops = members.indexOf(right) - members.indexOf(left);
-    edges.push({ id: `partner:${id}`, source: left, target: right, sourceHandle: "partner-right", targetHandle: "partner-left", type: hops > 1 ? "partnerArc" : "straight", data: { hops }, style: { stroke: "#ad7b77", strokeWidth: 2, strokeDasharray: "10 3 2 3" }, zIndex: 2 });
-  }
-  return { nodes, edges, groups, groupEdges };
-}
-
-// Presentation-only edits reuse coordinates; relationship changes still run ELK.
-export function familyTopologyKey(data: FamilyGraphData) {
-  return JSON.stringify([
-    data.people.map((person) => person.id).sort(),
-    data.parents.map(({ parentId, childId }) => `${parentId}:${childId}`).sort(),
-    data.partners.map(({ personAId, personBId }) => pairKey(personAId, personBId)).sort(),
-  ]);
-}
-
-export async function layoutFamilyGraph(data: FamilyGraphData, previous?: { nodes: FamilyNode[]; edges: Edge[]; topologyKey?: string } | null) {
-  const graph = buildFamilyGraph(data);
-  const topologyKey = familyTopologyKey(data);
-  if (previous?.topologyKey === topologyKey) {
-    const positions = new Map(previous.nodes.map((node) => [node.id, node.position]));
-    return { nodes: graph.nodes.map((node) => ({ ...node, position: positions.get(node.id) ?? node.position })), edges: graph.edges, topologyKey };
-  }
-  if (!graph.nodes.length) return { nodes: graph.nodes, edges: graph.edges, topologyKey };
-  const layout = await elk.layout({
-    id: "family",
-    layoutOptions: {
-      "elk.algorithm": "layered",
-      "elk.direction": "DOWN",
-      "elk.spacing.nodeNode": "64",
-      "elk.layered.spacing.nodeNodeBetweenLayers": "110",
-      "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
-    },
-    children: [...graph.groups].map(([id, members]) => ({
-      id, width: members.length * NODE_WIDTH + (members.length - 1) * PARTNER_GAP, height: NODE_HEIGHT,
-    })),
-    edges: [...graph.groupEdges].map((edge, index) => {
-      const [source, target] = edge.split(":");
-      return { id: `generation:${index}`, sources: [source], targets: [target] };
-    }),
+  const name = (id: string) => people.get(id)!.displayName;
+  const edges: FamilyEdge[] = [];
+  for (const [key, { parentId, childId, relationType }] of parents) edges.push({
+    id: `parent:${key}`, source: parentId, target: childId, type: "family", zIndex: 0,
+    data: { points: parentRoutes.get(key)!, kind: relationType },
+    ariaLabel: `${name(parentId)}, madre o padre de ${name(childId)}${relationNote[relationType]}`,
   });
-  const positions = new Map<string, { x: number; y: number }>();
-  for (const group of layout.children ?? []) {
-    graph.groups.get(group.id)?.forEach((id, index) => {
-      positions.set(id, { x: (group.x ?? 0) + index * (NODE_WIDTH + PARTNER_GAP), y: group.y ?? 0 });
+  for (const [key, { personAId, personBId }] of partners) {
+    const route = partnerRoutes.get(key) ?? partnerRoutes.get(key.split(":").reverse().join(":"))!;
+    edges.push({
+      id: `partner:${key}`, source: route.left, target: route.left === personAId ? personBId : personAId,
+      type: route.arc ? "partnerArc" : "family", zIndex: 1, data: { points: route.points, kind: "partner" },
+      ariaLabel: `${name(personAId)} y ${name(personBId)}, pareja`,
     });
   }
-  return {
-    nodes: graph.nodes.map((node) => ({ ...node, position: positions.get(node.id) ?? node.position })),
-    edges: graph.edges,
-    topologyKey,
-  };
+  return { nodes, edges, topologyKey: familyTopologyKey(data) };
 }

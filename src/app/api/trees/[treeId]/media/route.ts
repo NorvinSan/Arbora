@@ -15,7 +15,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (length > limit) return NextResponse.json({ message: "El archivo supera 20 MB." }, { status: 413 });
   const contentType = request.headers.get("content-type");
   if (!contentType?.startsWith("multipart/form-data;") || !request.body) {
-    return NextResponse.json({ message: "Se esperaba un formulario de fotografía." }, { status: 400 });
+    return NextResponse.json({ message: "Se esperaba un formulario con un archivo." }, { status: 400 });
   }
   try {
     const chunks: Uint8Array<ArrayBuffer>[] = [];
@@ -47,7 +47,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       await uploadDocument(session.user.id, treeId, file, { description, personIds: personIds as string[],
         title: form.get("title"), documentType: form.get("documentType"), historicalDate: form.get("historicalDate") } as Parameters<typeof uploadDocument>[3]);
     if (!result.ok) return NextResponse.json(result, { status: result.message.includes("permiso") ? 403 : 400 });
-    revalidatePath("/dashboard/trees/[treeId]/people/[personId]", "page");
+    revalidatePath(`/dashboard/trees/${treeId}`, "layout");
     return NextResponse.json(result, { status: 201 });
   } catch (error) {
     console.error("Media upload failed", error);

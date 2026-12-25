@@ -1,8 +1,8 @@
 import "server-only";
 
-import { eq, and } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import type { z } from "zod";
-import { person } from "@/db/app-schema";
+import { partnership, person } from "@/db/app-schema";
 import { insertPerson } from "@/lib/tree-mutations";
 import { insertParentChild } from "@/lib/parent-child";
 import { insertPartnership } from "@/lib/partnerships";
@@ -27,7 +27,7 @@ export async function addRelative(userId: string, input: Input): Promise<ActionR
       const result = input.relationship === "partner"
         ? await insertPartnership(tx, {
           treeId: input.treeId, personAId: input.anchorId, personBId: relativeId,
-          kind: input.kind, startDate: input.startDate, endDate: input.endDate,
+          kind: input.kind, startDate: input.startDate, startQualifier: input.startQualifier, endDate: input.endDate, endQualifier: input.endQualifier,
         })
         : await insertParentChild(tx, {
           treeId: input.treeId, parentId: input.relationship === "parent" ? relativeId : input.anchorId,
@@ -35,6 +35,17 @@ export async function addRelative(userId: string, input: Input): Promise<ActionR
         });
       // Returning an error from a transaction commits it; roll back a newly created person too.
       if (!result.ok) throw new RelativeError(result.message);
+      if (input.relationship === "child" && input.otherParentId) {
+        const [couple] = await tx.select({ id: partnership.id }).from(partnership).where(and(eq(partnership.treeId, input.treeId), or(
+          and(eq(partnership.personAId, input.anchorId), eq(partnership.personBId, input.otherParentId)),
+          and(eq(partnership.personBId, input.anchorId), eq(partnership.personAId, input.otherParentId)),
+        ))).limit(1);
+        if (!couple) throw new RelativeError("El otro progenitor ya no figura como pareja de la persona seleccionada.");
+        const second = await insertParentChild(tx, {
+          treeId: input.treeId, parentId: input.otherParentId, childId: relativeId, relationType: input.relationType,
+        });
+        if (!second.ok) throw new RelativeError(second.message);
+      }
       return { ok: true as const, id: relativeId };
     });
   } catch (error) {

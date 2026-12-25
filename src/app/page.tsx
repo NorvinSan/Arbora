@@ -1,109 +1,81 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowRight, BookOpenText, GitBranch, LockKeyhole, Sprout } from "lucide-react";
-import { FlowCanvas } from "@/components/flow-canvas";
+import { ArrowRight } from "lucide-react";
+import { Brand } from "@/components/brand";
+import { LivingFamily } from "@/components/living-family";
 import { Button } from "@/components/ui/button";
 
-const features = [
-  {
-    icon: GitBranch,
-    title: "Conecta generaciones",
-    description: "Una forma visual de entender las relaciones que forman tu historia familiar.",
-  },
-  {
-    icon: BookOpenText,
-    title: "Conserva los recuerdos",
-    description: "Personas, acontecimientos e historias reunidos en un mismo lugar.",
-  },
-  {
-    icon: LockKeyhole,
-    title: "Tu historia, tu espacio",
-    description: "Los árboles son privados y solo acceden las personas autorizadas.",
-  },
+export const metadata: Metadata = {
+  title: { absolute: "Arbora · La historia de tu familia, persona a persona" },
+  description: "Un árbol genealógico privado y de código abierto, con los momentos, las fotos, los documentos y las historias de cada persona.",
+};
+
+const dates = [
+  ["15 de marzo de 1957", "cuando hay un acta"],
+  ["Mayo de 1962", "cuando falta el día"],
+  ["Hacia 1934", "cuando nadie está seguro"],
+  ["Antes de 1950", "cuando solo queda una pista"],
+];
+
+const promises = [
+  { title: "Cada cosa junto a su gente", text: "Fotos, actas en PDF e historias se guardan en la ficha de quienes aparecen en ellas. Una misma historia puede ser de varias personas a la vez." },
+  { title: "Un árbol que se recorre", text: "Elige a alguien y verás a su familia alrededor: ascendientes, descendientes y parejas. También los hijos adoptivos y las segundas parejas." },
+  { title: "Entra y sale cuando quieras", text: "Trae un árbol de otro programa con un archivo GEDCOM 7.0 y revísalo antes de guardarlo. Y llévate el tuyo en el mismo formato siempre que quieras." },
+  { title: "Privado desde el principio", text: "Nadie ve un árbol sin acceso, ni siquiera con el enlace a una foto. Y como el código es abierto, cualquiera puede comprobarlo." },
 ];
 
 export default function Home() {
-  return (
-    <div className="min-h-screen bg-[#faf9f6] text-[#22392d]">
-      <header className="border-b border-[#dfe6dc] bg-[#faf9f6]">
-        <nav aria-label="Navegación pública" className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-5 sm:px-8 lg:px-12">
-          <Link href="/" aria-label="Arbora, inicio" className="flex items-center gap-2.5 font-heading text-2xl font-semibold tracking-tight">
-            <span className="flex size-9 items-center justify-center rounded-xl bg-[#28543d] text-white"><Sprout className="size-5" strokeWidth={1.8} /></span>
-            Arbora
-          </Link>
-          <div className="flex items-center gap-2 sm:gap-5">
-            <Link href="#como-funciona" className="hidden text-sm text-[#56675a] transition-colors hover:text-[#28543d] md:inline">Cómo funciona</Link>
-            <Button asChild variant="ghost" className="text-[#28543d]"><Link href="/login">Iniciar sesión</Link></Button>
-            <Button asChild className="bg-[#28543d] text-white hover:bg-[#1d422f]"><Link href="/register">Crear cuenta</Link></Button>
+  return <div className="min-h-dvh overflow-x-clip">
+    <main>
+      <LivingFamily header={
+        <nav aria-label="Principal" className="page-shell flex max-w-7xl items-center justify-between gap-3 py-4">
+          <Brand href="/" label="Arbora, inicio" className="outline-on-ink" />
+          <div className="flex items-center gap-1 sm:gap-2">
+            <Link href="/login" className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium outline-on-ink hover:bg-ink-raised sm:px-4">Iniciar sesión</Link>
+            <Button asChild variant="on-ink" className="outline-on-ink max-sm:hidden"><Link href="/register">Crear cuenta</Link></Button>
           </div>
         </nav>
-      </header>
+      }>
+        <h1 className="font-heading text-[clamp(2.75rem,6.2vw,5.5rem)] leading-[0.98] font-medium tracking-[-0.03em]">Tu abuela también tuvo veinte años.</h1>
+        <p className="mt-6 max-w-[46ch] text-lg leading-relaxed text-on-ink-muted">Arbora reúne a tu familia en un árbol que se puede recorrer: quién es quién, qué vivió cada uno y las historias que todavía alguien recuerda.</p>
+        <Button asChild variant="on-ink" size="lg" className="mt-8 outline-on-ink"><Link href="/register">Empezar mi árbol <ArrowRight aria-hidden="true" /></Link></Button>
+      </LivingFamily>
 
-      <main>
-        <section className="border-b border-[#e5e9df] bg-[#f2f5ee]">
-          <div className="mx-auto grid max-w-7xl items-center gap-10 px-5 py-16 sm:px-8 sm:py-20 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-14 lg:px-12 lg:py-24">
-            <div className="max-w-xl">
-              <p className="mb-5 inline-flex items-center gap-2 rounded-full border border-[#d6e2d4] bg-white/70 px-3 py-1.5 text-xs font-medium tracking-wide text-[#3b6747]">
-                <span className="size-1.5 rounded-full bg-[#709d70]" /> Un lugar para recordar
-              </p>
-              <h1 className="font-serif text-[clamp(2.8rem,5vw,5rem)] leading-[1.06] tracking-tight text-[#193d2b]">
-                Cada familia tiene una historia que contar.
-              </h1>
-              <p className="mt-6 max-w-lg text-base leading-7 text-[#536759] sm:text-lg sm:leading-8">
-                Arbora te ayuda a reunir personas, vínculos y recuerdos en un árbol familiar que puedes explorar a tu ritmo.
-              </p>
-              <div className="mt-8 flex flex-wrap items-center gap-3">
-                <Button asChild size="lg" className="h-11 bg-[#28543d] px-5 text-white hover:bg-[#1d422f]">
-                  <Link href="/register">Crear mi cuenta <ArrowRight className="size-4" /></Link>
-                </Button>
-                <Button asChild variant="outline" size="lg" className="h-11 border-[#bdcdbd] bg-transparent px-5 text-[#28543d] hover:bg-white">
-                  <Link href="#explora">Ver una vista previa</Link>
-                </Button>
-              </div>
-              <p className="mt-6 text-xs text-[#758879]">Un proyecto de código abierto · Tu espacio familiar privado</p>
-            </div>
-            <div id="explora" className="min-w-0 scroll-mt-8">
-              <FlowCanvas />
-            </div>
-          </div>
-        </section>
-
-        <section id="como-funciona" className="mx-auto max-w-7xl scroll-mt-12 px-5 py-16 sm:px-8 sm:py-20 lg:px-12">
-          <div className="max-w-2xl">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#4c8158]">Lo que importa, conectado</p>
-            <h2 className="mt-3 font-serif text-3xl leading-tight text-[#193d2b] sm:text-4xl">Un espacio para tus raíces</h2>
-            <p className="mt-4 leading-7 text-[#627365]">Más que nombres y fechas: un lugar donde cada historia encuentra su sitio.</p>
-          </div>
-          <div className="mt-10 grid gap-4 md:grid-cols-3">
-            {features.map(({ icon: Icon, title, description }) => (
-              <div key={title} className="rounded-2xl border border-[#e4e9df] bg-white p-6 shadow-[0_4px_20px_rgba(25,61,43,0.025)] sm:p-7">
-                <span className="flex size-11 items-center justify-center rounded-xl bg-[#ecf3e9] text-[#3d7650]"><Icon className="size-5" strokeWidth={1.8} /></span>
-                <h3 className="mt-6 text-lg font-semibold text-[#243d2f]">{title}</h3>
-                <p className="mt-2 text-sm leading-6 text-[#657568]">{description}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="mx-auto max-w-7xl px-5 pb-16 sm:px-8 sm:pb-20 lg:px-12">
-          <div className="flex flex-col items-start justify-between gap-7 rounded-3xl bg-[#214832] px-7 py-10 text-white sm:px-10 sm:py-12 md:flex-row md:items-center">
-            <div className="max-w-xl">
-              <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#b6d5b5]">Tu historia comienza aquí</p>
-              <h2 className="mt-3 font-serif text-3xl leading-tight sm:text-4xl">Dales un lugar a tus recuerdos.</h2>
-              <p className="mt-3 text-sm leading-6 text-[#d4e5d3]">Crea tu cuenta y prepara el espacio para tu historia familiar.</p>
-            </div>
-            <Button asChild size="lg" className="h-11 bg-white px-5 text-[#214832] hover:bg-[#e9f1e6]">
-              <Link href="/register">Empezar <ArrowRight className="size-4" /></Link>
-            </Button>
-          </div>
-        </section>
-      </main>
-
-      <footer className="border-t border-[#e4e9df]">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-7 text-sm text-[#758679] sm:px-8 lg:px-12">
-          <span className="font-semibold text-[#28543d]">Arbora</span>
-          <span>Historias que nos conectan.</span>
+      <section aria-labelledby="fechas" className="page-shell grid max-w-7xl gap-x-16 gap-y-8 py-20 sm:py-28 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        <div>
+          <h2 id="fechas" className="font-heading text-4xl leading-[1.05] font-medium tracking-[-0.02em] sm:text-5xl">La memoria no siempre tiene fecha exacta.</h2>
+          <p className="mt-5 max-w-[46ch] text-lg leading-relaxed text-muted-foreground">Apunta lo que sabes, tal como lo sabes. Arbora lo ordena sin obligarte a inventar el resto.</p>
         </div>
-      </footer>
-    </div>
-  );
+        <dl className="self-end border-t">
+          {dates.map(([date, when]) => <div key={date} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-0.5 border-b py-4 sm:py-5">
+            <dt className="font-heading text-2xl font-medium tracking-tight text-copper sm:text-3xl">{date}</dt>
+            <dd className="text-base text-muted-foreground">{when}</dd>
+          </div>)}
+        </dl>
+      </section>
+
+      <section aria-label="Qué puedes hacer con Arbora" className="page-shell max-w-7xl">
+        <div className="grid gap-x-16 gap-y-12 border-t pt-14 sm:grid-cols-2 sm:gap-y-16 sm:pt-20">
+          {promises.map(({ title, text }) => <div key={title} className="max-w-[52ch]">
+            <h2 className="font-heading text-2xl leading-tight font-medium tracking-tight sm:text-3xl">{title}</h2>
+            <p className="mt-3 text-base leading-relaxed text-muted-foreground sm:text-[1.0625rem]">{text}</p>
+          </div>)}
+        </div>
+      </section>
+
+      <section aria-labelledby="empezar" className="page-shell flex max-w-7xl flex-col items-start gap-8 py-24 sm:py-36">
+        <h2 id="empezar" className="max-w-[16ch] font-heading text-5xl leading-none font-medium tracking-[-0.03em] sm:text-7xl">Empieza por un nombre.</h2>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+          <Button asChild size="lg"><Link href="/register">Crear cuenta <ArrowRight aria-hidden="true" /></Link></Button>
+          <p className="text-muted-foreground">¿Ya tienes una? <Link href="/login" className="text-link">Inicia sesión</Link></p>
+        </div>
+      </section>
+    </main>
+    <footer className="border-t">
+      <div className="page-shell flex max-w-7xl flex-wrap items-center justify-between gap-x-8 gap-y-2 py-7 text-sm text-muted-foreground">
+        <span>Arbora es un proyecto de código abierto.</span>
+        <span>Fotografías ilustrativas de <a href="https://unsplash.com/license" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">Unsplash</a>, retocadas.</span>
+      </div>
+    </footer>
+  </div>;
 }

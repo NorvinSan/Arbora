@@ -28,3 +28,25 @@ export function formatHistoricalDate(year: number | null, month: number | null, 
   const prefix = { exact: "", approximate: "Aprox. ", before: "Antes de ", after: "Después de " }[qualifier ?? "exact"] ?? "";
   return prefix + value;
 }
+
+/** Compares at the precision both dates have: "1987" may end a relationship begun in "1987-06". */
+export function isDateOrderValid(start: string, end: string) {
+  if (!start || !end) return true;
+  const length = Math.min(start.length, end.length);
+  return end.slice(0, length) >= start.slice(0, length);
+}
+
+export function historicalDateValue(year: number | null, month: number | null, day: number | null) {
+  if (year === null) return "";
+  return [String(year).padStart(4, "0"), month && String(month).padStart(2, "0"), day && String(day).padStart(2, "0")].filter(Boolean).join("-");
+}
+
+export const months = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/** Reading form: "12 de abril de 1992", "hacia 1987", "antes de junio de 1990". */
+export function formatLongDate(year: number | null, month: number | null, day: number | null, qualifier: string | null) {
+  if (year === null) return "Fecha desconocida";
+  const value = [day, month && months[month - 1], year].filter(Boolean).join(" de ");
+  const prefix = { approximate: "hacia ", before: "antes de ", after: "después de " }[qualifier ?? ""] ?? "";
+  return prefix + value;
+}

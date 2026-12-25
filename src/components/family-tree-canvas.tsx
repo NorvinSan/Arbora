@@ -1,454 +1,340 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import Link from "next/link";
-import { BookOpen, Maximize, Search, X } from "lucide-react";
-import {
-  Background, BaseEdge, Controls, Handle, Position, ReactFlow, ReactFlowProvider,
-  getViewportForBounds, useReactFlow, type Edge, type EdgeProps, type NodeProps,
-} from "@xyflow/react";
-import { Button } from "@/components/ui/button";
-import { PersonPortrait } from "@/components/person-portrait";
-import { TreeRelativeEditor, type RelativeKind } from "@/components/tree-relative-editor";
-import { layoutFamilyGraph, viewportKeepingNode, type FamilyGraphData, type FamilyNode } from "@/lib/family-graph";
-import { getTreeBranchAction, getTreeGraphAction, searchTreePeopleAction } from "@/lib/tree-exploration-actions";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useSearchParams } from "next/navigation";
+import { Background, ReactFlow, ReactFlowProvider, useReactFlow, type AriaLabelConfig, type Viewport } from "@xyflow/react";
+import { TreeAddButtons } from "@/components/tree-add-buttons";
+import { edgeTypes, nodeTypes, TreeView } from "@/components/tree-card";
+import { TreeBranchControl, TreeZoomControl } from "@/components/tree-controls";
+import { TreeEmptyStart } from "@/components/tree-empty-start";
+import { indexFamilies, type RelativeKind } from "@/components/tree-family";
+import { TreePersonPanel } from "@/components/tree-person-panel";
+import { TreeRelativeEditor, type AddedRelative } from "@/components/tree-relative-editor";
+import { TreeSearch } from "@/components/tree-search";
+import { cardCentre, freeArea, isInside, MAX_ZOOM, MIN_ZOOM, openingViewport, viewportFitting, viewportOn, type Stage } from "@/components/tree-viewport";
+import { dismissToast, toast } from "@/components/ui/toast";
+import { offline, type ActionResult } from "@/lib/action-result";
+import { layoutFamilyGraph, viewportKeepingNode, type FamilyEdge, type FamilyGraph, type FamilyGraphData, type FamilyNode } from "@/lib/family-graph";
+import { plural } from "@/lib/plural";
+import { deleteParentChildAction, deletePartnershipAction } from "@/lib/relation-actions";
+import { deletePersonAction } from "@/lib/tree-actions";
+import { getTreeBranchAction, getTreeGraphAction } from "@/lib/tree-exploration-actions";
 import { MAX_GENERATIONS, profilePath, type BranchMode } from "@/lib/tree-exploration-options";
 
-const PersonCard = memo(function PersonCard({ data }: NodeProps<FamilyNode>) {
-  return (
-    <div className={`atlas-node flex h-[72px] w-40 cursor-pointer items-center gap-2 rounded-xl border bg-white px-2 shadow-sm transition-colors hover:border-[#6f9b73] focus-within:border-[#6f9b73] ${data.highlighted ? "atlas-active" : data.connected ? "border-[#719977] ring-2 ring-[#c6dfc3]" : "border-[#cbdcc9]"}`}>
-      <Handle id="parent" type="target" position={Position.Top} className="!border-[#719977] !bg-[#719977]" />
-      <Handle id="partner-left" type="target" position={Position.Left} className="!border-[#ad7b77] !bg-[#ad7b77]" />
-      {data.treeId && <PersonPortrait treeId={data.treeId} mediaId={data.profileMediaId} name={data.name} className="size-12 rounded-xl" sizes="48px" />}
-      <div className="min-w-0 flex-1 text-left">
-        <p className="line-clamp-2 break-words text-[13px] font-semibold leading-tight text-[#284c34]" title={data.name}>{data.name}</p>
-        <p className="mt-0.5 truncate text-xs text-[#53695c]">
-          {data.whereaboutsStatus === "missing" ? "Paradero desconocido" : data.lifeStatus === "deceased" ? "Fallecido/a" : data.lifeStatus === "living" ? "Vive" : "Estado desconocido"}
-        </p>
-      </div>
-      <Handle id="partner-right" type="source" position={Position.Right} className="!border-[#ad7b77] !bg-[#ad7b77]" />
-      <Handle id="child" type="source" position={Position.Bottom} className="!border-[#719977] !bg-[#719977]" />
-    </div>
-  );
-}, (before, after) => before.data.name === after.data.name && before.data.profileMediaId === after.data.profileMediaId && before.data.lifeStatus === after.data.lifeStatus && before.data.whereaboutsStatus === after.data.whereaboutsStatus && before.data.highlighted === after.data.highlighted && before.data.connected === after.data.connected && before.data.treeId === after.data.treeId);
+type Selection = { personId: string | null; mode: BranchMode | null; generations: number };
+type Branch = NonNullable<Awaited<ReturnType<typeof getTreeBranchAction>>>;
+type SavedView = Viewport & { personId: string | null; topologyKey: string };
 
-const nodeTypes = { person: PersonCard };
+const ariaLabels: Partial<AriaLabelConfig> = {
+  "node.a11yDescription.default": "Pulsa Enter para abrir su ficha. Con las flechas pasas a sus familiares: arriba, madre o padre; abajo, hijos; a los lados, pareja o hermanos.",
+  "node.a11yDescription.keyboardDisabled": "Pulsa Enter para abrir su ficha.",
+  "edge.a11yDescription.default": "Vínculo familiar.",
+  "handle.ariaLabel": "Vínculo",
+};
 
-function PartnerArc({ sourceX, sourceY, targetX, targetY, style, data }: EdgeProps) {
-  // Non-adjacent partners route above the entire row, clear of intermediate cards.
-  const top = sourceY - 72 - Math.max(0, Number(data?.hops ?? 2) - 2) * 16;
-  return <BaseEdge path={`M ${sourceX} ${sourceY} L ${sourceX + 18} ${sourceY} L ${sourceX + 18} ${top} L ${targetX - 18} ${top} L ${targetX - 18} ${targetY} L ${targetX} ${targetY}`} style={style} />;
+const branchNames: Record<BranchMode, string> = { ancestors: "ascendientes", descendants: "descendientes" };
+const travel = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 400;
+
+function readSelection(params: Pick<URLSearchParams, "get">, people: { has: (id: string) => boolean }): Selection {
+  const id = params.get("person"), mode = params.get("mode"), count = Number(params.get("generations"));
+  const personId = id && people.has(id) ? id : null;
+  return {
+    personId, mode: personId && (mode === "ancestors" || mode === "descendants") ? mode : null,
+    generations: Number.isInteger(count) && count >= 1 && count <= MAX_GENERATIONS ? count : 4,
+  };
 }
 
-const edgeTypes = { partnerArc: PartnerArc };
+function writeSelection({ personId, mode, generations }: Selection, push: boolean) {
+  const url = new URL(window.location.href);
+  for (const key of ["person", "mode", "generations", "guide", "imported", "relations", "events"]) url.searchParams.delete(key);
+  if (personId) url.searchParams.set("person", personId);
+  if (personId && mode) { url.searchParams.set("mode", mode); url.searchParams.set("generations", String(generations)); }
+  window.history[push ? "pushState" : "replaceState"](null, "", url.pathname + url.search);
+}
 
-type SearchResult = Awaited<ReturnType<typeof searchTreePeopleAction>>[number];
-type Branch = NonNullable<Awaited<ReturnType<typeof getTreeBranchAction>>>;
+const fullHeight = "h-[calc(100dvh-var(--bar)-var(--tabbar))]";
 
-function Canvas({ treeId, data, canEdit, guided, initialPersonId, initialMode, initialGenerations }: {
-  treeId: string; data: FamilyGraphData; canEdit: boolean; guided: boolean; initialPersonId?: string; initialMode?: BranchMode; initialGenerations?: number;
-}) {
-  const router = useRouter();
-  const { getViewport, setViewport, setCenter } = useReactFlow<FamilyNode, Edge>();
-  const historyRef = useRef<HTMLAnchorElement>(null);
-  const canvasRef = useRef<HTMLDivElement>(null);
-  const previousGraph = useRef<Awaited<ReturnType<typeof layoutFamilyGraph>> | null>(null);
-  const initialFocusDone = useRef(false);
-  const viewportStorageKey = `arbora:tree-viewport:${treeId}`;
-  const [flowReady, setFlowReady] = useState(false);
-  const [touchDevice, setTouchDevice] = useState(false);
-  const [exploring, setExploring] = useState(false);
-  const [currentData, setCurrentData] = useState(data);
-  const [graph, setGraph] = useState<Awaited<ReturnType<typeof layoutFamilyGraph>> | null>(null);
-  const [error, setError] = useState(false);
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(initialPersonId && data.people.some((p) => p.id === initialPersonId) ? initialPersonId : null);
-  const selectedRef = useRef(selectedId);
-  const [mode, setMode] = useState<BranchMode | null>(initialMode ?? null);
-  const [generations, setGenerations] = useState(initialGenerations ?? 4);
-  const [branch, setBranch] = useState<Branch | null>(null);
-  const [branchLoading, setBranchLoading] = useState(!!initialMode && !!initialPersonId);
-  const [branchError, setBranchError] = useState(false);
-  const [branchRequest, setBranchRequest] = useState(0);
-  const [editing, setEditing] = useState<RelativeKind | null>(null);
-  const [notice, setNotice] = useState("");
-  const [guide, setGuide] = useState(guided);
+type Props = { treeId: string; data: FamilyGraphData; canEdit: boolean };
 
-  function toggleGuide(next: boolean) {
-    setGuide(next);
-    const url = new URL(window.location.href);
-    if (next) url.searchParams.set("guide", "1");
-    else url.searchParams.delete("guide");
-    window.history.replaceState(null, "", url.pathname + url.search);
+export function FamilyTreeCanvas({ treeId, data: serverData, canEdit }: Props) {
+  const [data, setData] = useState(serverData);
+  const [seenServerData, setSeenServerData] = useState(serverData);
+  if (serverData !== seenServerData) { setSeenServerData(serverData); setData(serverData); }
+  const [firstPerson, setFirstPerson] = useState<string>();
+
+  const reload = useCallback(async () => {
+    const updated = await getTreeGraphAction(treeId).catch(() => null);
+    if (updated) setData(updated);
+    else toast("Los cambios se guardaron, pero no pudimos actualizar el árbol.", { tone: "error", action: { label: "Recargar", onClick: () => window.location.reload() } });
+    return updated;
+  }, [treeId]);
+
+  if (!data.people.length) return <div className={`${fullHeight} overflow-y-auto`}>
+    <TreeEmptyStart treeId={treeId} canEdit={canEdit} onAdded={(id) => { setFirstPerson(id); void reload(); }} />
+  </div>;
+  return <ReactFlowProvider><Workspace treeId={treeId} data={data} canEdit={canEdit} reload={reload} firstPerson={firstPerson} /></ReactFlowProvider>;
+}
+
+function Workspace({ treeId, data, canEdit, reload, firstPerson }: Props & { reload: () => Promise<Awaited<ReturnType<typeof getTreeGraphAction>>>; firstPerson?: string }) {
+  const { getViewport, setViewport, zoomTo } = useReactFlow<FamilyNode, FamilyEdge>();
+  const root = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null), controls = useRef<HTMLDivElement>(null), heading = useRef<HTMLHeadingElement>(null);
+
+  const families = useMemo(() => indexFamilies(data), [data]);
+  // The address and not the page's props: Back brings back the page as it was first rendered.
+  const searchParams = useSearchParams();
+  const [choice, setSelection] = useState(() => readSelection(firstPerson ? new URLSearchParams({ person: firstPerson }) : searchParams, families.people));
+  // Somebody deleted elsewhere simply stops being selected.
+  const selected = choice.personId ? families.people.get(choice.personId) : undefined;
+  const selectedId = selected?.id ?? null, mode = selected ? choice.mode : null, { generations } = choice;
+
+  // The canvas is laid out once its size is known, so it opens in the right place instead of jumping there.
+  const [opening, setOpening] = useState<{ stage: Stage; saved: SavedView | null } | null>(null);
+  const measured = opening !== null, storageKey = `arbora:tree-viewport:${treeId}`;
+  const graph = useMemo(() => measured ? layoutFamilyGraph(data) : null, [data, measured]);
+  const [firstViewport, setFirstViewport] = useState<Viewport | null>(null);
+  if (graph?.nodes.length && opening && !firstViewport) {
+    const { saved, stage } = opening;
+    const valid = saved && saved.personId === selectedId && saved.topologyKey === graph.topologyKey && [saved.x, saved.y].every(Number.isFinite) && saved.zoom >= MIN_ZOOM && saved.zoom <= MAX_ZOOM;
+    setFirstViewport(valid ? { x: saved.x, y: saved.y, zoom: saved.zoom } : openingViewport(graph, families, stage, selectedId));
   }
 
-  useEffect(() => { selectedRef.current = selectedId; }, [selectedId]);
-  useEffect(() => {
-    const media = window.matchMedia("(pointer: coarse)");
-    const update = () => setTouchDevice(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
+  const [editing, setEditing] = useState<RelativeKind | null>(null);
+  const [hint, setHint] = useState(true);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [branch, setBranch] = useState<{ of: string; mode: BranchMode; result: Branch | null } | null>(null);
+  const [branchAttempt, setBranchAttempt] = useState(0);
+
+  // Coming back from a profile with a branch open: the saved viewport wins over fitting the branch.
+  const returned = useRef(choice.mode !== null);
+
+  // Handlers and effects that outlive a render read the current values from here.
+  const live = useRef({ graph, families, selectedId, choice, editing });
+  useEffect(() => { live.current = { graph, families, selectedId, choice, editing }; });
+  const mayLeaveEditor = useRef<(() => boolean) | null>(null);
+
+  const measure = useCallback((): Stage => {
+    const element = stageRef.current;
+    if (!element) return { width: 0, height: 0, bar: 0, sheet: 0 }; // Already leaving the page.
+    return { width: element.clientWidth, height: element.clientHeight, bar: controls.current?.offsetHeight ?? 0, sheet: root.current?.querySelector("aside")?.offsetHeight ?? 0 };
   }, []);
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setCurrentData(data));
-    return () => cancelAnimationFrame(frame);
-  }, [data]);
+  const area = useCallback((isSelected = !!live.current.selectedId) => freeArea(measure(), isSelected), [measure]);
+  const positionOf = (id: string) => live.current.graph?.nodes.find((node) => node.id === id)?.position;
 
   useEffect(() => {
-    let active = true;
-    let frame = 0;
-    // React retains this component after a refresh; discard stale nodes if the
-    // new layout fails rather than leaving the previous tree visible.
-    layoutFamilyGraph(currentData, previousGraph.current).then((result) => {
-      if (active) {
-        const previous = previousGraph.current;
-        const previousAnchor = previous?.nodes.find((node) => node.id === selectedRef.current);
-        const nextAnchor = result.nodes.find((node) => node.id === selectedRef.current);
-        const viewport = previousAnchor && nextAnchor ? getViewport() : null;
-        previousGraph.current = result;
-        setGraph(result); setError(false);
-        if (viewport && previousAnchor && nextAnchor && (previousAnchor.position.x !== nextAnchor.position.x || previousAnchor.position.y !== nextAnchor.position.y)) frame = requestAnimationFrame(() => {
-          void setViewport(viewportKeepingNode(viewport, previousAnchor.position, nextAnchor.position));
-        });
-      }
-    }).catch(() => {
-      if (active) { setGraph(null); setError(true); }
-    });
-    return () => { active = false; cancelAnimationFrame(frame); };
-  }, [currentData, getViewport, setViewport]);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    let previous: { width: number; height: number } | null = null;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      if (previous && initialFocusDone.current && width && height) {
+    let previous: Stage | null = null;
+    const observer = new ResizeObserver(() => {
+      const stage = measure();
+      if (!stage.width || !stage.height) return;
+      if (!previous) {
+        let saved: SavedView | null = null;
+        try { saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null"); } catch { /* Storage may be blocked or stale. */ }
+        setOpening({ stage, saved });
+      } else {
         const viewport = getViewport();
-        void setViewport({ ...viewport, x: viewport.x + (width - previous.width) / 2, y: viewport.y + (height - previous.height) / 2 });
+        void setViewport({ ...viewport, x: viewport.x + (stage.width - previous.width) / 2, y: viewport.y + (stage.height - previous.height) / 2 });
       }
-      previous = { width, height };
+      previous = stage;
     });
-    observer.observe(canvas);
+    observer.observe(stageRef.current!);
     return () => observer.disconnect();
-  }, [getViewport, setViewport]);
+  }, [getViewport, measure, setViewport, storageKey]);
+
+  const saveViewport = useCallback(() => {
+    const { graph, selectedId } = live.current;
+    if (!graph?.nodes.length) return;
+    try { sessionStorage.setItem(storageKey, JSON.stringify({ ...getViewport(), personId: selectedId, topologyKey: graph.topologyKey } satisfies SavedView)); } catch { /* Not essential. */ }
+  }, [getViewport, storageKey]);
+
+  const goTo = useCallback((id: string, duration = travel()) => {
+    const position = positionOf(id);
+    if (position) void setViewport(viewportOn(cardCentre(position), area(true), Math.max(getViewport().zoom, 0.6)), { duration });
+  }, [area, getViewport, setViewport]);
+  const fit = useCallback((ids?: Set<string>) => {
+    const nodes = live.current.graph?.nodes.filter((node) => !ids || ids.has(node.id)) ?? [];
+    if (nodes.length) void setViewport(viewportFitting(nodes.map((node) => node.position), area()), { duration: travel() });
+  }, [area, setViewport]);
+
+  /** `history`: a person chosen by hand is a step Back can undo; everything else rewrites the current one. */
+  const select = useCallback((next: Selection, { history = "push", focus = false, move = true }: { history?: "push" | "replace" | "none"; focus?: boolean; move?: boolean } = {}) => {
+    if (!root.current) return; // A save or an undo may finish after leaving the tree.
+    const { choice } = live.current;
+    returned.current = false;
+    setSelection(next);
+    setSheetOpen(false); // What changed is on the canvas, so let it be seen.
+    if (history !== "none") writeSelection(next, history === "push" && next.personId !== choice.personId);
+    // Wait for the panel, whose size decides where the middle is.
+    requestAnimationFrame(() => {
+      if (next.personId && move) goTo(next.personId);
+      if (focus) heading.current?.focus({ preventScroll: true });
+      saveViewport();
+    });
+  }, [goTo, saveViewport]);
+  const choose = useCallback((id: string, focus = false) => select({ personId: id, mode: null, generations: live.current.choice.generations }, { focus }), [select]);
+
+  const focusCard = useCallback((id: string) => {
+    // A card outside the screen is not in the page until the canvas has travelled to it.
+    let tries = 0;
+    const attempt = () => {
+      const card = root.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+      if (card) card.focus({ preventScroll: true }); else if (tries++ < 40) requestAnimationFrame(attempt);
+    };
+    attempt();
+  }, []);
+  const deselect = useCallback(() => {
+    const { selectedId, choice } = live.current;
+    if (!selectedId) return;
+    const inPanel = root.current?.querySelector("aside")?.contains(document.activeElement);
+    select({ ...choice, personId: null, mode: null }, { history: "replace" });
+    if (inPanel) focusCard(selectedId);
+  }, [focusCard, select]);
 
   useEffect(() => {
-    if (!query.trim()) return;
-    let active = true;
-    const timer = setTimeout(() => {
-      searchTreePeopleAction(treeId, query).then((matches) => {
-        if (active) { setResults(matches); setSearching(false); setSearchError(false); }
-      }).catch(() => {
-        if (active) { setResults([]); setSearching(false); setSearchError(true); }
-      });
-    }, 300);
-    return () => { active = false; clearTimeout(timer); };
-  }, [treeId, query]);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("[role=dialog], [role=alertdialog], [role=menu]")) deselect();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pagehide", saveViewport);
+    return () => { window.removeEventListener("keydown", onKeyDown); window.removeEventListener("pagehide", saveViewport); };
+  }, [deselect, saveViewport]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const count = (key: string) => /^\d{1,6}$/.test(params.get(key) ?? "") ? Number(params.get(key)) : 0;
+    if (count("imported")) toast(`Importación completa: ${plural(count("imported"), "persona", "personas")}, ${plural(count("relations"), "vínculo", "vínculos")} y ${plural(count("events"), "momento", "momentos")}.`);
+    const { choice } = live.current;
+    if (["imported", "relations", "events", "guide"].some((key) => params.has(key)) || choice.personId !== params.get("person")) writeSelection(choice, false);
+  }, []);
+
+  // Back, Forward and links to somebody in this same tree change the address first.
+  useEffect(() => {
+    if (window.location.pathname !== `/dashboard/trees/${treeId}`) return;
+    const { choice, editing, families } = live.current;
+    const next = readSelection(new URLSearchParams(window.location.search), families.people);
+    if (next.personId === choice.personId && next.mode === choice.mode && (!next.mode || next.generations === choice.generations)) return;
+    if (editing) {
+      if (!mayLeaveEditor.current?.()) return writeSelection(choice, true);
+      setEditing(null);
+    }
+    select(next, { history: "none" });
+  }, [searchParams, select, treeId]);
+
+  // Its "Deshacer" belongs to this screen: elsewhere it could delete the person being edited.
+  useEffect(() => () => dismissToast("tree-added"), []);
+
+  useEffect(() => { if (firstPerson) heading.current?.focus({ preventScroll: true }); }, [firstPerson]);
+
+  // When links change the tree is rearranged around the selected card, which stays where it was.
+  const drawn = useRef<FamilyGraph | null>(null);
+  useEffect(() => {
+    const before = drawn.current?.nodes.find((node) => node.id === live.current.selectedId)?.position;
+    drawn.current = graph;
+    const after = before && positionOf(live.current.selectedId!);
+    if (before && after && (before.x !== after.x || before.y !== after.y)) void setViewport(viewportKeepingNode(getViewport(), before, after));
+  }, [graph, getViewport, setViewport]);
 
   useEffect(() => {
     if (!selectedId || !mode) return;
     let active = true;
-    getTreeBranchAction(treeId, selectedId, mode, generations).then((result) => {
-      if (active) { setBranch(result); setBranchLoading(false); setBranchError(!result); }
-    }).catch(() => {
-      if (active) { setBranch(null); setBranchLoading(false); setBranchError(true); }
+    getTreeBranchAction(treeId, selectedId, mode, generations).catch(() => null).then((result) => {
+      if (!active) return;
+      setBranch({ of: selectedId, mode, result });
+      const keep = returned.current && opening?.saved?.personId === selectedId;
+      returned.current = false;
+      if (result && result.personIds.length > 1 && !keep) fit(new Set(result.personIds));
     });
     return () => { active = false; };
-  }, [treeId, selectedId, mode, generations, branchRequest]);
+  }, [treeId, selectedId, mode, generations, branchAttempt, data, fit, opening]);
+  const currentBranch = branch && branch.of === selectedId && branch.mode === mode ? branch : null;
 
-  const centerAndFit = useCallback((duration = 350) => {
-    const canvas = canvasRef.current;
-    if (!graph?.nodes.length || !canvas?.clientWidth || !canvas.clientHeight) return;
-    // Layout has known card dimensions, so calculate the viewport directly.
-    // fitView() during the first render can run before React Flow measures its nodes.
-    const minX = Math.min(...graph.nodes.map((node) => node.position.x));
-    const minY = Math.min(...graph.nodes.map((node) => node.position.y));
-    const maxX = Math.max(...graph.nodes.map((node) => node.position.x + 160));
-    const maxY = Math.max(...graph.nodes.map((node) => node.position.y + 72));
-    const viewport = getViewportForBounds(
-      { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
-      canvas.clientWidth, canvas.clientHeight, 0.15, 2, 0.18,
-    );
-    void setViewport(viewport, { duration });
-  }, [graph, setViewport]);
-
-  useEffect(() => {
-    if (!graph || !flowReady || initialFocusDone.current) return;
-    const frame = requestAnimationFrame(() => {
-      initialFocusDone.current = true;
-      try {
-        const saved = JSON.parse(sessionStorage.getItem(viewportStorageKey) ?? "null");
-        if (saved?.personId === selectedId && Number.isFinite(saved.x) && Number.isFinite(saved.y) && Number.isFinite(saved.zoom) && saved.zoom >= 0.15 && saved.zoom <= 2) {
-          void setViewport({ x: saved.x, y: saved.y, zoom: saved.zoom });
-          return;
-        }
-      } catch { /* Ignore a stale or unavailable session store. */ }
-      const node = graph.nodes.find((person) => person.id === selectedId);
-      if (node) void setCenter(node.position.x + 80, node.position.y + 36, { zoom: 1, duration: 350 });
-      else centerAndFit(0);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [graph, flowReady, selectedId, setCenter, setViewport, centerAndFit, viewportStorageKey]);
-
-  const saveViewport = useCallback(() => {
-    try { sessionStorage.setItem(viewportStorageKey, JSON.stringify({ ...getViewport(), personId: selectedRef.current })); }
-    catch { /* Browsers may disable session storage. */ }
-  }, [getViewport, viewportStorageKey]);
-  // Save while React Flow is still mounted. Its viewport resets during teardown.
-  useEffect(() => {
-    if (initialFocusDone.current) saveViewport();
-    window.addEventListener("pagehide", saveViewport);
-    return () => window.removeEventListener("pagehide", saveViewport);
-  }, [saveViewport, selectedId]);
-
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    if (selectedId) url.searchParams.set("person", selectedId);
-    else url.searchParams.delete("person");
-    if (mode && selectedId) url.searchParams.set("mode", mode);
-    else url.searchParams.delete("mode");
-    url.searchParams.set("generations", String(generations));
-    window.history.replaceState(null, "", url.pathname + url.search);
-  }, [selectedId, mode, generations]);
-
-  const selectPerson = (id: string, focus = false) => {
-    selectedRef.current = id;
-    setSelectedId(id);
-    setEditing(null);
-    setNotice("");
-    setMode(null);
-    setBranch(null);
-    setBranchError(false);
-    setQuery("");
-    setResults([]);
-    setSearching(false);
-    if (window.matchMedia("(max-width: 63.99rem)").matches) {
-      requestAnimationFrame(() => historyRef.current?.scrollIntoView({ block: "nearest" }));
-    }
-    if (focus) {
-      requestAnimationFrame(() => historyRef.current?.focus());
-      const node = graph?.nodes.find((item) => item.id === id);
-      if (node) void setCenter(node.position.x + 80, node.position.y + 36, { zoom: Math.max(getViewport().zoom, 0.75), duration: 350 });
-    }
-  };
-  const chooseMode = (next: BranchMode) => {
-    setBranch(null);
-    setBranchLoading(true);
-    setBranchError(false);
-    setMode(next);
-    setBranchRequest((current) => current + 1);
-  };
-  const { shownNodes, shownEdges } = useMemo(() => {
-    const visible = mode && branch ? new Set(branch.personIds) : null;
-    const branchEdges = mode && branch ? new Set(branch.edges.map((link) => `parent:${link.parentId}:${link.childId}`)) : null;
-    const connected = new Set<string>();
-    if (selectedId) for (const edge of graph?.edges ?? []) {
-      if (edge.source === selectedId) connected.add(edge.target);
-      if (edge.target === selectedId) connected.add(edge.source);
-    }
+  const view = useMemo(() => {
+    const family = selectedId ? families.of(selectedId) : null;
+    const result = currentBranch?.result;
     return {
-      shownNodes: graph?.nodes.map((node) => ({
-        ...node,
-        data: { ...node.data, treeId, highlighted: node.id === selectedId, connected: connected.has(node.id) },
-        style: { ...node.style, opacity: visible && !visible.has(node.id) ? 0.22 : 1 },
-      })) ?? [],
-      shownEdges: graph?.edges.map((edge) => {
-        const inBranch = !visible || (edge.id.startsWith("partner:") ? visible.has(edge.source) && visible.has(edge.target) : branchEdges?.has(edge.id));
-        const direct = selectedId && (edge.source === selectedId || edge.target === selectedId);
-        // Multiple parent edges can share one trunk. Keep text out of the
-        // crossing and identify non-biological links in the person sheet.
-        return {
-          ...edge, label: undefined,
-          ariaLabel: typeof edge.label === "string" ? edge.label : edge.ariaLabel,
-          style: { ...edge.style, opacity: inBranch ? 1 : 0.15, strokeWidth: direct ? 3.5 : 2 },
-          zIndex: direct ? 3 : edge.zIndex,
-        };
-      }) ?? [],
+      treeId, selectedId, connected: new Set(family ? [...family.parents, ...family.partners, ...family.children].map(({ person }) => person.id) : []),
+      branch: result && result.personIds.length > 1 ? { people: new Set(result.personIds), links: new Set(result.edges.map((edge) => `parent:${edge.parentId}:${edge.childId}`)) } : null,
     };
-  }, [graph, treeId, selectedId, mode, branch]);
-  const selected = currentData.people.find((person) => person.id === selectedId);
+  }, [treeId, selectedId, families, currentBranch]);
+  // Only the selected node changes identity, so React Flow skips the rest.
+  const nodes = useMemo(() => graph?.nodes.map((node) => node.id === selectedId ? { ...node, selected: true, domAttributes: { ...node.domAttributes, "aria-pressed": true } } : node) ?? [], [graph, selectedId]);
 
-  const specialLinks = useMemo(() => {
-    if (!selectedId) return [];
-    const names = new Map(currentData.people.map((person) => [person.id, person.displayName]));
-    return currentData.parents.flatMap(({ parentId, childId, relationType }) => {
-      if (!relationType || relationType === "biological" || (parentId !== selectedId && childId !== selectedId)) return [];
-      const other = parentId === selectedId ? childId : parentId;
-      return [{ id: parentId + ":" + childId, name: names.get(other), type: relationType === "adoptive" ? "Adopción" : "Otro vínculo" }];
-    });
-  }, [currentData, selectedId]);
-
-  async function onRelativeSaved(id: string) {
-    // The write has already committed. Never present a read failure as a failed save.
+  async function onRelativeSaved({ id, values }: AddedRelative) {
+    // The write is already committed: whatever happens from here on is never shown as a failed save.
     setEditing(null);
-    setNotice("Vínculo guardado. Actualizando el árbol…");
-    const updated = await getTreeGraphAction(treeId).catch(() => null);
-    if (!updated) {
-      setNotice("Vínculo guardado. No pudimos recargar el árbol. Actualiza la página antes de agregar otra persona.");
-      router.refresh();
-      return;
-    }
-    setCurrentData(updated);
-    setNotice(`Vínculo guardado con ${updated.people.find((member) => member.id === id)?.displayName ?? "la persona seleccionada"}.`);
-    setBranchRequest((value) => value + 1);
-    router.refresh();
+    const known = new Set(data.partners.map((pair) => pair.id));
+    const updated = await reload();
+    if (!updated || !root.current) return;
+    select({ personId: id, mode: null, generations }, { focus: true });
+    const fullName = updated.people.find((person) => person.id === id)?.displayName ?? values.person.displayName;
+    const name = fullName.length > 48 ? `${fullName.slice(0, 45).trimEnd()}…` : fullName;
+    const link = updated.partners.find((pair) => !known.has(pair.id) && [pair.personAId, pair.personBId].every((person) => person === id || person === values.anchorId));
+    const undo = async () => {
+      const results: ActionResult[] = [];
+      if (values.personMode === "new") results.push(await deletePersonAction({ treeId, personId: id }).catch(() => offline));
+      else if (values.relationship === "partner") results.push(link ? await deletePartnershipAction({ treeId, partnershipId: link.id }).catch(() => offline) : { ok: false, message: "Ese vínculo ya no existe." });
+      else for (const parentId of values.relationship === "parent" ? [id] : [values.anchorId, values.otherParentId].filter(Boolean)) {
+        results.push(await deleteParentChildAction({ treeId, parentId, childId: values.relationship === "parent" ? values.anchorId : id }).catch(() => offline));
+      }
+      const failure = results.find((result) => !result.ok);
+      const refreshed = await reload();
+      if (failure && !failure.ok) return toast(failure.message, { tone: "error" });
+      toast(values.personMode === "new" ? `${name} ya no está en el árbol.` : `Quitaste el vínculo con ${name}.`);
+      if (refreshed?.people.some((person) => person.id === values.anchorId)) select({ personId: values.anchorId, mode: null, generations }, { history: "replace" });
+    };
+    toast(values.personMode === "new" ? `${name} ya está en el árbol.` : `Uniste a ${name} con su familia.`, { key: "tree-added", action: { label: "Deshacer", onClick: () => void undo() } });
   }
 
-  const profileHref = selected
-    ? profilePath(treeId, selected.id, { focus: selected.id, mode, generations, guide })
-    : null;
+  function openEditor(kind: RelativeKind) {
+    dismissToast("tree-added"); // It would cover the form's buttons.
+    setEditing(kind);
+  }
 
-  return (
-    <section aria-label="Árbol genealógico interactivo" className="atlas-workspace">
-      <h2 className="sr-only">Árbol interactivo</h2>
-      <div className="atlas-map">
-        <div className="atlas-tools">
-          <label className="relative min-w-0 flex-1" htmlFor="tree-search">
-            <span className="sr-only">Buscar familiares en este árbol</span>
-            <Search className="pointer-events-none absolute top-3 left-3 size-4 text-[#527266]" />
-            <input id="tree-search" type="search" autoComplete="off" value={query} placeholder="Buscar familiar"
-              className="h-10 w-full rounded-xl border bg-white pr-2 pl-9 text-base sm:text-sm"
-              onChange={(event) => {
-                setQuery(event.target.value); setResults([]); setSearchError(false); setSearching(!!event.target.value.trim());
-              }} />
-          </label>
-          <Button type="button" variant="outline" aria-label="Centrar y ajustar" title="Centrar y ajustar" onClick={() => centerAndFit()} disabled={!graph || !flowReady}>
-            <Maximize /><span className="hidden sm:inline">Centrar y ajustar</span>
-          </Button>
-        </div>
-        {query.trim() && <div className="space-y-2 px-4 pb-3">
-        <div role="status" aria-live="polite" className="text-sm text-[#607266]">
-          {searching ? "Buscando…" : searchError ? "No se pudo buscar. Inténtalo de nuevo." : results.length === 0 ? "No se encontraron familiares." : `${results.length} ${results.length === 1 ? "resultado" : "resultados"}`}
-        </div>
-        {results.length > 0 && <ul className="max-h-48 overflow-y-auto rounded-lg border border-[#e1e9de]" aria-label="Resultados de búsqueda">
-           {results.map((person) => <li key={person.id}><button type="button" className="w-full min-h-11 px-3 py-2 text-left text-sm hover:bg-[#edf4e9] focus:bg-[#edf4e9]" onClick={() => selectPerson(person.id, true)}>
-            <span className="font-medium">{person.displayName}</span><span className="ml-2 text-xs text-[#4d6559]">{person.givenName && person.familyName ? `${person.givenName} ${person.familyName} · ` : ""}ID {person.id.slice(0, 8)}</span>
-          </button></li>)}
-        </ul>}
-        </div>}
-      {error && <p role="alert" className="p-4 text-sm text-red-700">No se pudo organizar el árbol. Actualiza la página para intentarlo de nuevo.</p>}
-      {!graph && !error && <p role="status" className="p-4 text-sm text-[#607266]">Organizando el árbol…</p>}
-       {touchDevice && <div className="flex items-center justify-between gap-3 border-b border-[#e8eee6] px-4 py-2 text-xs text-[#607266]">
-         <span>{exploring ? "Arrastra para recorrer · pellizca para ampliar" : "Desliza para continuar por la página"}</span>
-         <Button type="button" size="sm" variant="outline" aria-pressed={exploring} onClick={() => setExploring((value) => !value)}>{exploring ? "Salir del árbol" : "Explorar árbol"}</Button>
-       </div>}
-       <div ref={canvasRef} className={`family-tree-canvas relative atlas-viewport w-full ${touchDevice && !exploring ? "family-tree-scroll" : ""}`}>
-         <ReactFlow<FamilyNode, Edge>
-           onInit={() => setFlowReady(true)}
-           onMoveEnd={saveViewport}
-          nodes={shownNodes}
-          edges={shownEdges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-           onNodeClick={(_, node) => selectPerson(node.id)}
-          onKeyDown={(event) => {
-            const id = (event.target as HTMLElement).closest<HTMLElement>(".react-flow__node[data-id]")?.dataset.id;
-            if (!id) return;
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-               selectPerson(id);
-               requestAnimationFrame(() => historyRef.current?.focus());
-            }
-          }}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          edgesFocusable={false}
-           panOnDrag={!touchDevice || exploring}
-           zoomOnScroll={!touchDevice}
-           zoomOnPinch={!touchDevice || exploring}
-          minZoom={0.15}
-          maxZoom={2}
-        >
-          <Background color="#bacfc1" gap={22} size={1} />
-           <Controls showInteractive={false} showFitView={false} position="bottom-left" />
-         </ReactFlow>
-         <div className="absolute bottom-3 right-3 z-10 flex flex-col gap-2 sm:bottom-4 sm:right-4">
-           {selected && <Button type="button" size="sm" variant="outline" className="bg-white shadow-sm" onClick={() => {
-             const node = graph?.nodes.find((item) => item.id === selected.id);
-             if (node) void setCenter(node.position.x + 80, node.position.y + 36, { zoom: getViewport().zoom, duration: 350 });
-           }}>Centrar persona</Button>}
-           <Button type="button" size="sm" variant="outline" className="bg-white shadow-sm" onClick={() => { setMode(null); setBranch(null); setBranchError(false); centerAndFit(); }}>Vista completa</Button>
-         </div>
-        {selected && editing && canEdit && <TreeRelativeEditor key={`${selected.id}:${editing}`} treeId={treeId} anchor={selected} relationship={editing} people={currentData.people} onClose={() => setEditing(null)} onSaved={onRelativeSaved} />}
-      </div>
-      </div>
-      <aside aria-label="Ficha del árbol" className="atlas-facts">
-        {selected && profileHref ? (
-          <div className="atlas-selected">
-            <PersonPortrait treeId={treeId} mediaId={selected.profileMediaId} name={selected.displayName} className="atlas-avatar" sizes="84px" />
-            <div className="min-w-0">
-              <h3 className="font-heading text-2xl leading-tight tracking-tight">{selected.displayName}</h3>
-              <p className="mt-1 text-sm text-[#d3e8df]">
-                {selected.lifeStatus === "living" ? "Vive" : selected.lifeStatus === "deceased" ? "Fallecido/a" : "Estado vital desconocido"}
-                {selected.whereaboutsStatus === "missing" && " · Paradero desconocido"}
-              </p>
-            </div>
-            <button type="button" aria-label="Quitar selección" className="grid size-11 place-items-center rounded-full hover:bg-white/15"
-              onClick={() => { setSelectedId(null); setMode(null); setBranch(null); }}>
-              <X className="size-5" />
-            </button>
-            <Link ref={historyRef} className="atlas-read" href={profileHref} onClick={saveViewport}>
-              <BookOpen className="size-4" /> Leer su historia
-            </Link>
-          </div>
-        ) : <div className="atlas-empty">
-          <h3 className="font-heading text-2xl">Explora tu familia</h3>
-          <p className="mt-1 text-sm text-[#dbece2]">Selecciona a alguien en el árbol para leer su historia y descubrir sus vínculos.</p>
-        </div>}
-        {(canEdit || selected || notice) && <div className="space-y-4 p-4">
-        {canEdit && guide && <div className="text-sm leading-6 text-[#345c4b]">
-          <p className="font-semibold">Paso 3 · Construye las primeras generaciones</p>
-            <p>{selected ? "Agrega un familiar con su nombre o vincula a alguien del árbol." : "Selecciona una persona para agregar progenitores, hijos o parejas."}</p>
-          <button type="button" className="text-link min-h-10" onClick={() => toggleGuide(false)}>Omitir guía</button>
-        </div>}
-        {selected && <div className="flex flex-wrap items-center gap-2 text-sm">
-          <p className="basis-full text-sm font-semibold">Explorar rama</p>
-          <Button type="button" size="sm" aria-pressed={mode === "ancestors"} variant={mode === "ancestors" ? "default" : "outline"} onClick={() => chooseMode("ancestors")}>Ver ascendientes</Button>
-          <Button type="button" size="sm" aria-pressed={mode === "descendants"} variant={mode === "descendants" ? "default" : "outline"} onClick={() => chooseMode("descendants")}>Ver descendientes</Button>
-          <label htmlFor="generations">Generaciones</label>
-          <select id="generations" className="rounded-lg border border-[#cbdcc9] px-2 py-1" value={generations} onChange={(event) => {
-            setBranch(null); setBranchLoading(!!mode); setGenerations(Number(event.target.value));
-          }}>{Array.from({ length: MAX_GENERATIONS }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select>
-        </div>}
-        {selected && canEdit && <div className="flex flex-wrap gap-2" aria-label={`Acciones para ${selected.displayName}`}>
-          <p className="basis-full border-t pt-3 text-sm font-semibold">Agregar familiar</p>
-          {(["parent", "child", "partner"] as const).map((kind) => <Button key={kind} type="button" size="sm" variant="outline" onClick={() => { setEditing(kind); setNotice(""); }}>{ { parent: "Agregar padre/madre", child: "Agregar hijo/a", partner: "Agregar pareja" }[kind]}</Button>)}
-        </div>}
-        {specialLinks.length > 0 && <ul className="space-y-1 border-t pt-3 text-sm">
-          {specialLinks.map((item) => <li key={item.id}><strong>{item.type}</strong> · {item.name}</li>)}
-        </ul>}
-        {notice && <p role="status" className="form-success text-sm">{notice}</p>}
-        {mode && selected && <p role="status" className="text-sm text-[#607266]">{branchLoading ? "Explorando rama…" : branchError ? "No se pudo explorar la rama." : branch?.personIds.length === 1 ? `No hay ${mode === "ancestors" ? "ascendientes" : "descendientes"} registrados.` : `Mostrando ${mode === "ancestors" ? "ascendientes" : "descendientes"} de ${selected.displayName}.`}</p>}
-        {canEdit && !guide && <button type="button" className="text-link text-sm" onClick={() => toggleGuide(true)}>Retomar guía</button>}
-        </div>}
-      </aside>
-      <div className="flex flex-wrap gap-x-5 gap-y-2 px-1 text-xs text-[#465e52] lg:col-span-full">
-        <span><span className="mr-2 inline-block w-7 border-t-2 border-[#719977] align-middle" />Progenitor–hijo/a</span>
-        <span><span className="mr-2 inline-block w-7 border-t-2 border-dashed border-[#6b78a2] align-middle" />Adopción</span>
-        <span><span className="mr-2 inline-block w-7 border-t-2 border-dotted border-[#9a8450] align-middle" />Otro vínculo</span>
-        <span><svg className="mr-2 inline-block align-middle" aria-hidden="true" width="32" height="4"><path d="M0 2H32" stroke="#ad7b77" strokeWidth="2" strokeDasharray="10 3 2 3" /></svg>Pareja</span>
-      </div>
-    </section>
-  );
-}
+  function onCanvasKeyDown(event: ReactKeyboardEvent) {
+    const id = (event.target as HTMLElement).closest<HTMLElement>(".react-flow__node[data-id]")?.dataset.id;
+    if (!id || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); choose(id, true); return; }
+    const here = positionOf(id);
+    if (!here || !event.key.startsWith("Arrow")) return;
+    event.preventDefault();
+    const family = families.of(id);
+    const siblings = family.parents.flatMap(({ person }) => families.of(person.id).children);
+    const candidates = event.key === "ArrowUp" ? family.parents : event.key === "ArrowDown" ? family.children : [...family.partners, ...siblings];
+    const side = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    const next = candidates.flatMap(({ person }) => { const position = positionOf(person.id); return person.id !== id && position && (!side || Math.sign(position.x - here.x) === side) ? [{ id: person.id, position }] : []; })
+      .sort((a, b) => Math.abs(a.position.x - here.x) - Math.abs(b.position.x - here.x))[0];
+    if (!next) return;
+    if (!isInside(next.position, getViewport(), area())) void setViewport(viewportOn(cardCentre(next.position), area(), getViewport().zoom), { duration: travel() / 2 });
+    focusCard(next.id);
+  }
 
-export function FamilyTreeCanvas(props: { treeId: string; data: FamilyGraphData; canEdit: boolean; guided: boolean; initialPersonId?: string; initialMode?: BranchMode; initialGenerations?: number }) {
-  return <ReactFlowProvider><Canvas {...props} /></ReactFlowProvider>;
-}
+  const found = currentBranch?.result ? currentBranch.result.personIds.length - 1 : null;
+  const branchStatus = !mode || !selected || !currentBranch ? "" : found === null ? "No pudimos mostrar esta rama." : !found ? `Todavía no hay ${branchNames[mode]} en el árbol.` : `Se muestran ${found} ${branchNames[mode]} de ${selected.displayName}.`;
+  const setMode = (next: BranchMode | null) => { select({ personId: selectedId, mode: next, generations }, { history: "replace", move: !next }); };
 
-// The directory remains server-rendered, but its links must follow the live
-// history.replaceState selection, not the server's original search parameters.
-export function PersonDirectoryLink({ treeId, personId, name }: { treeId: string; personId: string; name: string }) {
-  const params = useSearchParams();
-  const href = profilePath(treeId, personId, {
-    focus: params.get("person"), mode: params.get("mode"),
-    generations: Number(params.get("generations")), guide: params.get("guide") === "1",
-  });
-  return <Link href={href} className="text-link block truncate text-sm font-semibold">{name}</Link>;
+  return <section ref={root} aria-label="Árbol interactivo" className={`relative isolate ${fullHeight} overflow-hidden bg-canvas`}>
+    {!canEdit && <p className="sr-only">Tienes acceso de lectura a este árbol.</p>}
+    <div ref={controls} className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-start gap-2 *:pointer-events-auto md:inset-x-4 md:top-4 md:gap-3 md:data-[panel=true]:right-104" data-panel={!!selected}>
+      <TreeSearch treeId={treeId} people={data.people} onPick={(id) => choose(id, true)} className={`z-10 w-full md:w-76 ${selected ? "max-md:hidden" : ""}`} />
+      {selected && <TreeBranchControl className="max-sm:w-full" name={selected.displayName} mode={mode} generations={generations} status={branchStatus} quiet={found !== 0 && !(currentBranch && found === null)} failed={!!currentBranch && found === null}
+        onMode={setMode} onGenerations={(next) => select({ personId: selectedId, mode, generations: next }, { history: "replace", move: false })} onRetry={() => setBranchAttempt((value) => value + 1)} />}
+    </div>
+    {selected && <TreePersonPanel treeId={treeId} person={selected} family={families.of(selected.id)} canEdit={canEdit} headingRef={heading} expanded={sheetOpen} onExpandedChange={setSheetOpen}
+      profileHref={profilePath(treeId, selected.id, { focus: selected.id, mode, generations, guide: false })}
+      onSelect={(id) => choose(id, true)} onAdd={openEditor} onClose={deselect} onLeave={saveViewport} />}
+    <div ref={stageRef} className="absolute inset-0" onKeyDown={onCanvasKeyDown}>
+      {graph && firstViewport && <TreeView.Provider value={view}>
+        <ReactFlow<FamilyNode, FamilyEdge> aria-label="Lienzo del árbol" className="animate-in fade-in-0 duration-300 bg-canvas! [&_.react-flow\_\_node]:outline-none [&_.react-flow\_\_attribution]:bg-transparent! [&_.react-flow\_\_attribution_a]:text-muted-foreground!"
+          nodes={nodes} edges={graph.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} defaultViewport={firstViewport} minZoom={MIN_ZOOM} maxZoom={MAX_ZOOM}
+          onlyRenderVisibleElements onMoveEnd={saveViewport} onNodeClick={(_, node) => choose(node.id)} onPaneClick={deselect}
+          nodesDraggable={false} nodesConnectable={false} edgesFocusable={false} elementsSelectable={false} zoomOnDoubleClick={false} autoPanOnNodeFocus={false}
+          deleteKeyCode={null} selectionKeyCode={null} multiSelectionKeyCode={null} panActivationKeyCode={null} ariaLabelConfig={ariaLabels} attributionPosition="bottom-left">
+          <Background color="var(--canvas-dot)" gap={24} size={1.5} />
+          {selected && canEdit && !editing && <TreeAddButtons graph={graph} personId={selected.id} name={selected.displayName} family={families.of(selected.id)}
+            hint={hint && data.people.length === 1} onAdd={openEditor} onDismissHint={() => setHint(false)} />}
+        </ReactFlow>
+      </TreeView.Provider>}
+    </div>
+    <TreeZoomControl canEdit={canEdit} minZoom={MIN_ZOOM} maxZoom={MAX_ZOOM} onFit={() => fit()} className={`absolute right-3 bottom-3 z-10 transition-[right] duration-200 md:bottom-4 ${selected ? "max-md:hidden md:right-104" : "md:right-4"}`}
+      onZoom={(factor) => void zoomTo(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, getViewport().zoom * factor)), { duration: travel() / 2 })} />
+    {selected && canEdit && editing && <TreeRelativeEditor key={`${selected.id}:${editing}`} treeId={treeId} anchor={selected} relationship={editing} mayLeave={mayLeaveEditor} families={families} onClose={() => setEditing(null)} onSaved={(added) => void onRelativeSaved(added)} />}
+  </section>;
 }

@@ -74,8 +74,7 @@ test("cuentas, sesiones y aislamiento de árboles con PostgreSQL real", { timeou
     const existingDashboardBody = await existingDashboard.text();
     assert.doesNotMatch(existingDashboardBody, /Crear mi primer árbol/, "La bienvenida solo corresponde a usuarios sin árboles.");
     assert.match(existingDashboardBody, /Nuevo árbol/);
-    assert.match(existingDashboardBody, /Abrir árbol/);
-    assert.match(existingDashboardBody, /Propietario/);
+    assert.match(existingDashboardBody, new RegExp(`href="/dashboard/trees/${treeId}"`));
     assert.doesNotMatch(existingDashboardBody, /id="(?:tree-name|gedcom-file)"/, "La lista no carga formularios de crear o importar de entrada.");
 
     const secondDashboard = await fetch(new URL("/dashboard", baseURL), { headers: { Cookie: secondCookie } });
@@ -87,9 +86,7 @@ test("cuentas, sesiones y aislamiento de árboles con PostgreSQL real", { timeou
     const emptyOwnerBody = await ownerTree.text();
     assert.match(emptyOwnerBody, new RegExp(treeName));
     assert.match(emptyOwnerBody, /Agregar primera persona/);
-    assert.match(emptyOwnerBody, /Retomar guía/);
-    const guidedTree = await fetch(new URL(`/dashboard/trees/${treeId}?guide=1`, baseURL), { headers: { Cookie: firstCookie } });
-    assert.match(await guidedTree.text(), /Paso 2 · Empieza por una persona/);
+    assert.match(emptyOwnerBody, /¿Por quién empezamos\?/);
 
     const unauthorizedTree = await fetch(new URL(`/dashboard/trees/${treeId}`, baseURL), { headers: { Cookie: secondCookie } });
     const unauthorizedBody = await unauthorizedTree.text();
@@ -112,25 +109,22 @@ test("cuentas, sesiones y aislamiento de árboles con PostgreSQL real", { timeou
     assert.match(viewerBody, /Árbol interactivo/);
     assert.match(viewerBody, /Buscar familiares en este árbol/);
     assert.match(viewerBody, /Tienes acceso de lectura a este árbol/);
-    assert.doesNotMatch(viewerBody, /Registrar pareja/, "Un lector no debe ver formularios de edición.");
+    assert.doesNotMatch(viewerBody, /Agregar (?:madre|hij|pareja|familiar)/, "Un lector no debe ver formularios de edición.");
     assert.doesNotMatch(viewerBody, /Agregar primera persona/);
-    const guidedExistingTree = await fetch(new URL(`/dashboard/trees/${treeId}?person=${personId}&guide=1`, baseURL), { headers: { Cookie: firstCookie } });
-    const guidedExistingBody = await guidedExistingTree.text();
-    assert.match(guidedExistingBody, /Paso 3 · Construye las primeras generaciones/);
-    assert.doesNotMatch(guidedExistingBody, /Agregar primera persona/);
+    const ownerPopulated = await fetch(new URL(`/dashboard/trees/${treeId}?person=${personId}`, baseURL), { headers: { Cookie: firstCookie } });
+    assert.doesNotMatch(await ownerPopulated.text(), /Agregar primera persona/);
 
     const profilePath = `/dashboard/trees/${treeId}/people/${personId}`;
     const viewerProfile = await fetch(new URL(profilePath, baseURL), { headers: { Cookie: secondCookie } });
     assert.equal(viewerProfile.status, 200);
     const viewerProfileBody = await viewerProfile.text();
-    assert.match(viewerProfileBody, /Historia de vida/);
-    assert.match(viewerProfileBody, /Ver ascendientes/);
+    assert.match(viewerProfileBody, /Momentos/);
     assert.match(viewerProfileBody, new RegExp(`/dashboard/trees/${treeId}\\?person=${personId}`));
     assert.match(viewerProfileBody, /Graduación de prueba/);
     assert.match(viewerProfileBody, /Sevilla/);
-    assert.doesNotMatch(viewerProfileBody, /Agregar acontecimiento/);
+    assert.doesNotMatch(viewerProfileBody, /Agregar momento/);
     const ownerProfile = await fetch(new URL(profilePath, baseURL), { headers: { Cookie: firstCookie } });
-    assert.match(await ownerProfile.text(), /Agregar acontecimiento/);
+    assert.match(await ownerProfile.text(), /Agregar momento/);
 
     const photoForm = new FormData();
     photoForm.set("file", new File([Uint8Array.from([255, 216, 255, 0])], "familia.jpg", { type: "image/jpeg" }));
@@ -194,9 +188,9 @@ test("cuentas, sesiones y aislamiento de árboles con PostgreSQL real", { timeou
     const detailBody = await viewerDetail.text();
     assert.match(detailBody, /Una historia compartida/);
     assert.match(detailBody, new RegExp(profilePath));
-    assert.doesNotMatch(detailBody, /Editar relato y participantes/);
+    assert.doesNotMatch(detailBody, new RegExp(`${detailPath}/edit`), "Un lector no puede editar relatos.");
     const ownerDetail = await fetch(new URL(detailPath, baseURL), { headers: { Cookie: firstCookie } });
-    assert.match(await ownerDetail.text(), /Editar relato y participantes/);
+    assert.match(await ownerDetail.text(), new RegExp(`${detailPath}/edit`));
     const profileWithStory = await fetch(new URL(profilePath, baseURL), { headers: { Cookie: secondCookie } });
     assert.match(await profileWithStory.text(), new RegExp(detailPath));
     const privateStory = await fetch(new URL(detailPath, baseURL), { headers: { Cookie: randomUUID() }, redirect: "manual" });
