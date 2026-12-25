@@ -36,7 +36,7 @@ export default function Home() {
           </div>
         </nav>
       }>
-        <h1 className="font-heading text-[clamp(2.75rem,6.2vw,5.5rem)] leading-[0.98] font-medium tracking-[-0.03em]">Tu abuela también tuvo veinte años.</h1>
+        <h1 className="font-heading text-balance text-[clamp(2.75rem,6.2vw,5.5rem)] leading-[0.98] font-medium tracking-[-0.03em]">La historia de tu familia, persona a persona.</h1>
         <p className="mt-6 max-w-[46ch] text-lg leading-relaxed text-on-ink-muted">Arbora reúne a tu familia en un árbol que se puede recorrer: quién es quién, qué vivió cada uno y las historias que todavía alguien recuerda.</p>
         <Button asChild variant="on-ink" size="lg" className="mt-8 outline-on-ink"><Link href="/register">Empezar mi árbol <ArrowRight aria-hidden="true" /></Link></Button>
       </LivingFamily>
