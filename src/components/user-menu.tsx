@@ -3,7 +3,7 @@
 import { useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { LayoutGrid, LogOut, UserRound } from "lucide-react";
+import { LayoutGrid, LogOut, ShieldCheck, UserRound } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { toast } from "@/components/ui/toast";
@@ -33,6 +33,7 @@ export function UserMenu({ name, email }: { name: string; email: string }) {
         <DropdownMenu.Label className="px-3 pt-2 pb-3"><span className="block truncate text-sm font-semibold">{name}</span><span className="block truncate text-sm text-muted-foreground">{email}</span></DropdownMenu.Label>
         <DropdownMenu.Item asChild className={item}><Link href="/dashboard"><LayoutGrid aria-hidden="true" /> Mis árboles</Link></DropdownMenu.Item>
         <DropdownMenu.Item asChild className={item}><Link href="/dashboard/profile"><UserRound aria-hidden="true" /> Mi perfil</Link></DropdownMenu.Item>
+        <DropdownMenu.Item asChild className={item}><Link href="/privacy"><ShieldCheck aria-hidden="true" /> Privacidad</Link></DropdownMenu.Item>
         <DropdownMenu.Separator className="my-1.5 h-px bg-border" />
         <ThemeSwitch />
         <DropdownMenu.Separator className="my-1.5 h-px bg-border" />

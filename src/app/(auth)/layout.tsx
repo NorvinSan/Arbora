@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Brand } from "@/components/brand";
 import { FamilyScene } from "@/components/family-scene";
 
@@ -8,6 +9,7 @@ export default function AuthLayout({ children }: Readonly<{ children: React.Reac
     <div className="flex flex-col px-4 py-4 sm:px-8 lg:px-12">
       <Brand href="/" label="Arbora, inicio" className="w-fit" />
       <main className="flex flex-1 items-center justify-center py-10 max-sm:items-start">{children}</main>
+      <Link href="/privacy" className="inline-flex min-h-11 w-fit items-center text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">Política de privacidad</Link>
     </div>
     <aside aria-label="Ejemplo" className="canopy m-3 hidden items-center justify-center rounded-3xl p-12 lg:flex">
       <FamilyScene className="max-w-xl" />

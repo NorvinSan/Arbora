@@ -74,6 +74,7 @@ export default function Home() {
     <footer className="border-t">
       <div className="page-shell flex max-w-7xl flex-wrap items-center justify-between gap-x-8 gap-y-2 py-7 text-sm text-muted-foreground">
         <span>Arbora es un proyecto de código abierto.</span>
+        <Link href="/privacy" className="inline-flex min-h-11 items-center underline underline-offset-4 hover:text-foreground">Política de privacidad</Link>
         <span>Fotografías ilustrativas de <a href="https://unsplash.com/license" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">Unsplash</a>, retocadas.</span>
       </div>
     </footer>
