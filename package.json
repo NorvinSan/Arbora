@@ -18,7 +18,8 @@
     "db:local:stop": "podman stop arbora-postgres",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
-    "db:seed": "NODE_OPTIONS=--conditions=react-server tsx scripts/seed.ts"
+    "db:seed": "NODE_OPTIONS=--conditions=react-server tsx scripts/seed.ts",
+    "db:seed:family": "NODE_OPTIONS=--conditions=react-server tsx scripts/seed-family.ts"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "^1.7.15",
